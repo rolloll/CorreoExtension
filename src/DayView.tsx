@@ -4,7 +4,7 @@ import { loadAddressInfo, listMessagesInRange, type DayMessage, type RangeStats 
 import { loadTrackerConfig, loadTracked, fetchHits, findTracked, realHits } from "./tracking";
 import { downloadExport, type ExportFormat, type ExportOptions } from "./exportMessages";
 import { activeProvider, loadAiConfig, providerLabel } from "./aiProviders";
-import { estimateRun, formatCostUsd, formatTokens, newUsageStats, summarizeMessages, type RunEstimate } from "./aiSummary";
+import { estimateRun, formatCostUsd, formatTokens, loadKrwRate, newUsageStats, summarizeMessages, type RunEstimate } from "./aiSummary";
 import KeywordChips from "./KeywordChips";
 import { DEFAULT_GROUPS, DEFAULT_OTHER_GROUP, groupOf as groupOfRaw, loadGroups, loadOtherGroup, saveGroups, saveOtherGroup, type MailGroup } from "./groups";
 import "./DayView.css";
@@ -76,6 +76,7 @@ export default function DayView() {
 
   useEffect(() => {
     loadGroups().then(setGroups).catch(() => {});
+    void loadKrwRate();
     loadOtherGroup().then(setOtherName).catch(() => {});
     // The connected Gmail account plus its send-as aliases and the extras added in 설정.
     Promise.all([loadAddressInfo(), loadAliasConfig()])
@@ -176,8 +177,9 @@ export default function DayView() {
     setEstimating(true);
     try {
       const cfg = await loadAiConfig();
+      await loadKrwRate();
       const est = await estimateRun(shown, cfg);
-      setEstimateMsg(est.threads === 0 ? "예상 토큰: 0 (모두 저장된 요약이 있어 새로 요청할 대화가 없습니다)" : estimateText(est));
+      setEstimateMsg(est.threads === 0 ? "예상 토큰: 0 (모두 저장된 요약이 있어 새로 요청할 대화가 없습니다)" : `${providerLabel(cfg.active)} · ${activeProvider(cfg).model} — ` + estimateText(est));
     } catch (e) {
       setEstimateMsg(`예상 토큰을 계산하지 못했습니다: ${e instanceof Error ? e.message : e}`);
     } finally {
@@ -199,6 +201,7 @@ export default function DayView() {
       setExportMsg("예상 토큰 계산 중…");
       let est: RunEstimate;
       try {
+        await loadKrwRate();
         est = await estimateRun(shown, cfg);
       } finally {
         setExportMsg(null);
@@ -225,7 +228,7 @@ export default function DayView() {
         setUsageMsg(
           usage.requests === 0
             ? `AI 사용량: 없음 (${detail})`
-            : `AI 사용량: ${formatTokens(usage.inputTokens, usage.outputTokens, usage.costUsd)} (${detail})`,
+            : `AI 사용량 [${providerLabel(cfg.active)} · ${provider.model}]: ${formatTokens(usage.inputTokens, usage.outputTokens, usage.costUsd)} (${detail})`,
         );
       };
       try {

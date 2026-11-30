@@ -1,5 +1,6 @@
 import { getThreadTranscript, mapWithConcurrency, type DayMessage } from "./gmail/api";
-import { LlmAuthError, activeProvider, callLlm, estimateCostUsd, type AiConfig } from "./aiProviders";
+import { withAutoPrice } from "./aiPricing";
+import { LlmAuthError, activeProvider, callLlm, estimateCostUsd, providerLabel, type AiConfig } from "./aiProviders";
 
 // The summary is of the whole conversation (thread), based on its newest mail:
 // a short reply like "확인했습니다" means nothing without the mail it answers,
@@ -9,12 +10,18 @@ export const DEFAULT_SUMMARY_PROMPT = [
   "당신은 이메일 대화 요약 도우미입니다. <thread> 안에는 하나의 대화(스레드)에 속한 메일들이 오래된 순서로 들어 있고, 마지막 메일이 가장 최근 메일입니다. 가장 최근 메일을 기준으로 하되, 앞선 메일에서 나온 핵심 정보를 이어서 이 대화가 무엇에 관한 것이고 지금 어떤 상태인지를 한국어로 요약하세요. 마지막 메일이 '확인했습니다' 같은 짧은 답장이어도 그 한 문장만 요약하지 말고, 무엇에 대한 확인인지 대화 맥락을 함께 쓰세요. 맥락 없이 끊긴 요약은 쓰지 마세요.",
   "",
   "[출력 형식 - 반드시 지키세요]",
-  "첫 줄은 항상 다음 한 줄입니다: 작품: ○○ / 일정: ○○ / 금액: ○○",
-  "- 작품: 대화 전체에 나오는 모든 작품 제목을 쉼표로 쓰세요. 제목이 어디에도 없으면 '작품 미기재'.",
-  "- 일정: 대화 전체에 나오는 날짜·기간·기한(론칭일, 서비스 시작일, 프로모션 시작일~종료일, 회신 기한, 납기, 회의 일시 등)을 모두 쓰고, 각각 무엇의 일정인지 밝히세요. 어디에도 없으면 '일정 미기재'.",
-  "- 금액: 대화 전체에 나오는 모든 금액·가격·단가·수량(통화 단위 포함)을 쓰고, 각각 무엇에 대한 금액인지 밝히세요. 어디에도 없으면 '금액 미기재'.",
-  "이 세 항목은 어떤 경우에도 생략하지 마세요. 대화에 있는 작품 제목·일정·금액을 빠뜨리는 것이 가장 큰 오류입니다. 단, 대화에 없는 내용은 지어내지 마세요.",
-  "둘째 줄부터는 대화의 전반적인 내용을 최대 4줄로 요약하세요.",
+  "먼저 작품마다 한 줄씩, 아래 형식의 '작품 줄'을 씁니다. 작품이 둘 이상이면 작품 수만큼 줄을 나누고, 여러 작품을 한 줄에 묶지 마세요.",
+  "작품: <작품명> / 일정: ○○ / 플랫폼: ○○ / 언어: ○○ / 금액: ○○",
+  "- 작품: 그 줄의 작품 제목 하나. 제목이 어디에도 없으면 '작품 미기재' 한 줄.",
+  "- 일정: 그 작품의 날짜·기간·기한(론칭일, 서비스 시작일, 프로모션 시작일~종료일, 회신 기한, 납기 등)을 무엇의 일정인지 밝혀 쓰세요. 예: 런칭일 2026-12-22. 어디에도 없으면 '일정 미기재'.",
+  "- 플랫폼: 그 작품을 서비스하는 플랫폼(서비스) 이름. 본문에 없으면 '플랫폼 미기재'.",
+  "- 언어: 그 작품의 서비스 언어판(한국어/영어/일본어/독일어/프랑스어/중국어 등). 본문에 없으면 '언어 미기재'.",
+  "- 금액: 그 작품에 해당하는 금액·가격·단가·수량(통화 단위 포함)을 무엇에 대한 것인지 밝혀 쓰세요. 어디에도 없으면 '금액 미기재'.",
+  "  예(작품이 둘인 대화):",
+  "  작품: <작품A> / 일정: 런칭일 2026-12-22 / 플랫폼: ○○ / 언어: 영어 / 금액: 유료 회차 약 0.12~0.15달러",
+  "  작품: <작품B> / 일정: 런칭일 2026-12-29 / 플랫폼: ○○ / 언어: 영어 / 금액: 유료 회차 약 0.12~0.15달러",
+  "작품 줄의 항목은 어떤 경우에도 생략하지 마세요. 대화에 있는 작품 제목·일정·플랫폼·언어·금액을 빠뜨리거나 작품끼리 섞는 것이 가장 큰 오류입니다. 한 작품에만 해당하는 정보는 그 작품 줄에만 쓰고, 모든 작품에 공통이면 각 줄에 똑같이 쓰세요. 단, 대화에 없는 내용은 지어내지 마세요.",
+  "작품 줄 다음에는 대화의 전반적인 내용(현재 상태, 요청·결정·다음 할 일)을 최대 4줄로 요약하세요.",
   "",
   "[문체 - 업무 보고서(주간보고)에 그대로 옮겨 적는 개조식 단문]",
   "- 각 줄은 짧은 단문(구)이며, 반드시 명사 또는 명사구로 끝냅니다. 예: '~ 프로모션 접수', '~ 확정', '~ 업로드 완료', '~ 요청 완료', '~ 진행 중', '~ 예정', '~ 확인 필요', '~ 회신 대기', '~ 협의'.",
@@ -38,7 +45,7 @@ export const DEFAULT_SUMMARY_PROMPT = [
 const CACHE_KEY = "correo_summary_cache";
 const CACHE_MAX = 3000;
 const CONCURRENCY = 3;
-const MAX_LINES = 6; // the 작품/일정/금액 line + up to 4 summary lines + one spare
+const MAX_LINES = 16; // one line per work (a thread can name several) + up to 4 summary lines + spare
 // Separates the newest message's id from the summary in a cache value, so a
 // conversation that got a new mail is summarised again.
 const SEP = "\u0001";
@@ -126,7 +133,7 @@ export interface RunEstimate {
 // size and scales to all of them. Nothing is sent to the AI service.
 export async function estimateRun(messages: DayMessage[], cfg: AiConfig): Promise<RunEstimate> {
   const [todo, prompt] = await Promise.all([uncachedThreads(messages, cfg), loadSummaryPrompt()]);
-  const provider = activeProvider(cfg);
+  const provider = await withAutoPrice(cfg.active, activeProvider(cfg));
   const promptTokens = estimateTokens(prompt);
   const sample = todo.slice(0, EST_SAMPLE);
   let sum = 0;
@@ -196,9 +203,33 @@ export interface UsageTotals {
   costUsd: number;
 }
 
+// ---- USD -> KRW: a rate I type in (no live lookup), used wherever a cost is shown ----
+
+const KRW_RATE_KEY = "correo_ai_krw_rate";
+export const DEFAULT_KRW_RATE = 1400;
+let krwRate = DEFAULT_KRW_RATE;
+
+export async function loadKrwRate(): Promise<number> {
+  const s = await chrome.storage.local.get(KRW_RATE_KEY);
+  const v = Number(s[KRW_RATE_KEY]);
+  krwRate = Number.isFinite(v) && v > 0 ? v : DEFAULT_KRW_RATE;
+  return krwRate;
+}
+
+export async function saveKrwRate(rate: number): Promise<void> {
+  krwRate = rate > 0 ? rate : DEFAULT_KRW_RATE;
+  await chrome.storage.local.set({ [KRW_RATE_KEY]: krwRate });
+}
+
+export function formatKrw(usd: number, rate: number = krwRate): string {
+  const won = usd * rate;
+  return `₩${(won < 100 ? won.toFixed(1) : Math.round(won).toLocaleString("ko-KR"))}`;
+}
+
+// "US$0.0123 (약 ₩17.2)" — dollars and won side by side.
 export function formatCostUsd(usd: number): string {
   // Cents-level amounts need more digits to be readable.
-  return `US$${usd < 1 ? usd.toFixed(4) : usd.toFixed(2)}`;
+  return `US$${usd < 1 ? usd.toFixed(4) : usd.toFixed(2)} (약 ${formatKrw(usd)})`;
 }
 
 // "입력 12,345 · 출력 1,234 토큰 · 예상 US$0.0123" (cost only when a price is set)
@@ -228,7 +259,8 @@ export interface DayUsage {
   outputTokens: number;
   costUsd: number;
 }
-export type DailyUsage = Record<string, DayUsage>; // "yyyy-mm-dd" (local date)
+// "yyyy-mm-dd" (local date) -> "서비스 · 모델" -> usage
+export type DailyUsage = Record<string, Record<string, DayUsage>>;
 export type UsagePeriod = "day" | "week" | "month" | "quarter";
 
 function localDate(d: Date): string {
@@ -238,14 +270,22 @@ function localDate(d: Date): string {
 
 export async function loadDailyUsage(): Promise<DailyUsage> {
   const s = await chrome.storage.local.get(DAILY_KEY);
-  return (s[DAILY_KEY] as DailyUsage | undefined) ?? {};
+  const raw = (s[DAILY_KEY] as Record<string, unknown> | undefined) ?? {};
+  const out: DailyUsage = {};
+  for (const [day, v] of Object.entries(raw)) {
+    // Records from before models were tracked held one flat entry per day.
+    const flat = v as Partial<DayUsage>;
+    out[day] = typeof flat.requests === "number" ? { "(모델 기록 전)": flat as DayUsage } : (v as Record<string, DayUsage>);
+  }
+  return out;
 }
 
-async function addDailyUsage(u: UsageStats): Promise<void> {
+async function addDailyUsage(u: UsageStats, model: string): Promise<void> {
   const daily = await loadDailyUsage();
   const day = localDate(new Date());
-  const cur = daily[day] ?? { requests: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
-  daily[day] = {
+  const dayRow = (daily[day] ??= {});
+  const cur = dayRow[model] ?? { requests: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
+  dayRow[model] = {
     requests: cur.requests + u.requests,
     inputTokens: cur.inputTokens + u.inputTokens,
     outputTokens: cur.outputTokens + u.outputTokens,
@@ -272,24 +312,30 @@ export function periodLabel(day: string, period: UsagePeriod): string {
 }
 
 // Newest period first.
-export function aggregateUsage(daily: DailyUsage, period: UsagePeriod): Array<{ label: string } & DayUsage> {
-  const map = new Map<string, DayUsage>();
-  for (const [day, u] of Object.entries(daily)) {
+export function aggregateUsage(daily: DailyUsage, period: UsagePeriod): Array<{ label: string; model: string } & DayUsage> {
+  const map = new Map<string, { label: string; model: string } & DayUsage>();
+  for (const [day, models] of Object.entries(daily)) {
     const label = periodLabel(day, period);
-    const cur = map.get(label) ?? { requests: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
-    map.set(label, {
-      requests: cur.requests + u.requests,
-      inputTokens: cur.inputTokens + u.inputTokens,
-      outputTokens: cur.outputTokens + u.outputTokens,
-      costUsd: cur.costUsd + u.costUsd,
-    });
+    for (const [model, u] of Object.entries(models)) {
+      const key = `${label}\u0001${model}`;
+      const cur = map.get(key) ?? { label, model, requests: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
+      map.set(key, {
+        label,
+        model,
+        requests: cur.requests + u.requests,
+        inputTokens: cur.inputTokens + u.inputTokens,
+        outputTokens: cur.outputTokens + u.outputTokens,
+        costUsd: cur.costUsd + u.costUsd,
+      });
+    }
   }
-  return [...map.entries()].map(([label, u]) => ({ label, ...u })).sort((a, b) => (a.label < b.label ? 1 : -1));
+  // Newest period first, models alphabetically within a period.
+  return [...map.values()].sort((a, b) => (a.label !== b.label ? (a.label < b.label ? 1 : -1) : a.model < b.model ? -1 : 1));
 }
 
-async function addUsageTotals(u: UsageStats): Promise<void> {
+async function addUsageTotals(u: UsageStats, model: string): Promise<void> {
   if (u.requests === 0) return;
-  await addDailyUsage(u).catch(() => {});
+  await addDailyUsage(u, model).catch(() => {});
   const t = await loadUsageTotals();
   await chrome.storage.local.set({
     [USAGE_KEY]: {
@@ -310,7 +356,7 @@ export async function summarizeMessages(
   cfg: AiConfig,
   opts: SummarizeOptions = {},
 ): Promise<Record<string, string>> {
-  const provider = activeProvider(cfg);
+  const provider = await withAutoPrice(cfg.active, activeProvider(cfg));
   const [cache, prompt] = await Promise.all([loadCache(), loadSummaryPrompt()]);
   const result: Record<string, string> = {};
   let done = 0;
@@ -375,7 +421,7 @@ export async function summarizeMessages(
 
   if (dirty) await saveCache(cache).catch(() => {});
   // Tokens were spent even if the run was cancelled or stopped by a bad key.
-  await addUsageTotals(usage).catch(() => {});
+  await addUsageTotals(usage, `${providerLabel(cfg.active)} · ${provider.model}`).catch(() => {});
   if (fatal) throw fatal;
   return result;
 }

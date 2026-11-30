@@ -12,10 +12,14 @@ import {
   type ProviderConfig,
   type ProviderId,
 } from "./aiProviders";
+import { findAutoPrice, type AutoPrice } from "./aiPricing";
 import {
   DEFAULT_SUMMARY_PROMPT,
   aggregateUsage,
+  DEFAULT_KRW_RATE,
   formatCostUsd,
+  loadKrwRate,
+  saveKrwRate,
   loadDailyUsage,
   loadSummaryPrompt,
   loadUsageTotals,
@@ -45,6 +49,10 @@ export default function AiSettings() {
   const [loadingModels, setLoadingModels] = useState(false);
 
   const [totals, setTotals] = useState<UsageTotals | null>(null);
+  // Unit price found automatically for the selected model (null = none found).
+  const [autoPrice, setAutoPrice] = useState<AutoPrice | null | "loading">("loading");
+  const [priceMsg, setPriceMsg] = useState<string | null>(null);
+  const [krw, setKrw] = useState(String(DEFAULT_KRW_RATE));
   const [daily, setDaily] = useState<DailyUsage>({});
   const [period, setPeriod] = useState<UsagePeriod>("day");
   // Reference range of the usage table (local dates); blank = no limit on that side.
@@ -61,6 +69,7 @@ export default function AiSettings() {
     });
     void loadUsageTotals().then(setTotals);
     void loadDailyUsage().then(setDaily);
+    void loadKrwRate().then((r) => setKrw(String(r)));
     void loadSummaryPrompt().then((p) => {
       setPrompt(p);
       setPromptSaved(p);
@@ -97,6 +106,27 @@ export default function AiSettings() {
     setTotals(await loadUsageTotals());
     setDaily({});
   }
+
+  async function searchPrice(force: boolean) {
+    const model = cfg.providers[cfg.active].model;
+    setAutoPrice("loading");
+    setPriceMsg(null);
+    try {
+      setAutoPrice(await findAutoPrice(cfg.active, model, force));
+    } catch (e) {
+      setAutoPrice(null);
+      setPriceMsg(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  // Look the price up again whenever the service or model changes.
+  const priceModel = cfg.providers[cfg.active].model;
+  useEffect(() => {
+    if (!loaded) return;
+    const t = setTimeout(() => void searchPrice(false), 400);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, cfg.active, priceModel]);
 
   const info = PROVIDERS.find((p) => p.id === cfg.active) ?? PROVIDERS[0];
   const current = cfg.providers[cfg.active];
@@ -237,13 +267,13 @@ export default function AiSettings() {
       </div>
       <div style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 6, flexWrap: "wrap" }}>
         <span className="text-muted" style={{ fontSize: 12 }}>
-          단가 (US$ / 100만 토큰)
+          직접 입력 단가 (US$ / 100만 토큰, 선택)
         </span>
         <input
           className="input"
           style={{ width: 90 }}
           inputMode="decimal"
-          placeholder="입력"
+          placeholder={typeof autoPrice === "object" && autoPrice ? `자동 ${autoPrice.priceIn}` : "입력"}
           title="입력(프롬프트) 토큰 100만 개당 가격, 달러"
           value={current.priceIn ?? ""}
           onChange={(e) => setPrice("priceIn", e.target.value)}
@@ -252,15 +282,29 @@ export default function AiSettings() {
           className="input"
           style={{ width: 90 }}
           inputMode="decimal"
-          placeholder="출력"
+          placeholder={typeof autoPrice === "object" && autoPrice ? `자동 ${autoPrice.priceOut}` : "출력"}
           title="출력(응답) 토큰 100만 개당 가격, 달러"
           value={current.priceOut ?? ""}
           onChange={(e) => setPrice("priceOut", e.target.value)}
         />
       </div>
       <div className="st-toggle-hint" style={{ marginBottom: 6 }}>
-        토큰 수는 서비스가 알려 주는 값을 그대로 보여 줍니다. 금액은 모델마다 단가가 달라 직접 입력한 단가로만 계산하는 <b>예상치</b>이며, 실제 청구액은
-        서비스 사이트에서 확인하세요. 단가는 서비스의 요금표(입력/출력 각각 100만 토큰당 달러)를 보고 넣으세요.
+        토큰 수는 서비스가 알려 주는 값을 그대로 보여 줍니다. 단가는 모델 이름으로 공개 가격표(LiteLLM, GitHub)에서 <b>자동으로 찾아</b> 반영하며,
+        위 칸에 직접 입력하면 그 값이 우선합니다(비우면 자동값). 금액은 <b>예상치</b>이고 실제 청구액은 서비스 사이트에서 확인하세요.
+      </div>
+      <div className="text-muted" style={{ fontSize: 12, marginBottom: 6, display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+        <span>
+          {autoPrice === "loading"
+            ? "자동 단가 검색 중…"
+            : autoPrice
+              ? `자동 단가 (${autoPrice.source}): 입력 US$${autoPrice.priceIn} · 출력 US$${autoPrice.priceOut} / 100만 토큰${
+                  current.priceIn !== undefined || current.priceOut !== undefined ? " — 직접 입력한 값이 있으면 그 값 우선" : ""
+                }`
+              : priceMsg ?? "이 모델의 단가를 가격표에서 찾지 못했습니다. 새 모델이면 아직 없을 수 있으니 위 칸에 직접 입력하세요."}
+        </span>
+        <button className="btn btn-secondary" disabled={!current.model || autoPrice === "loading"} onClick={() => void searchPrice(true)}>
+          다시 검색
+        </button>
       </div>
       <button className="btn btn-secondary" disabled={!current.apiKey || !current.model || testing} onClick={test}>
         연결 테스트
@@ -334,6 +378,26 @@ export default function AiSettings() {
           전체 기간
         </button>
       </div>
+      <div style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 6, flexWrap: "wrap" }}>
+        <span className="text-muted" style={{ fontSize: 12 }}>
+          환율 (US$ 1 = ₩)
+        </span>
+        <input
+          className="input"
+          style={{ width: 90 }}
+          inputMode="decimal"
+          value={krw}
+          onChange={(e) => {
+            setKrw(e.target.value);
+            const v = Number(e.target.value);
+            if (Number.isFinite(v) && v > 0) void saveKrwRate(v);
+          }}
+          aria-label="원/달러 환율"
+        />
+        <span className="text-muted" style={{ fontSize: 12 }}>
+          직접 입력한 환율로 원화를 계산합니다 (실시간 환율이 아닙니다)
+        </span>
+      </div>
       {(() => {
         const inRange: DailyUsage = Object.fromEntries(
           Object.entries(daily).filter(([day]) => (!usageFrom || day >= usageFrom) && (!usageTo || day <= usageTo)),
@@ -341,25 +405,30 @@ export default function AiSettings() {
         const rows = aggregateUsage(inRange, period);
         if (rows.length === 0) return <div className="text-muted" style={{ fontSize: 12 }}>이 기간에 기록된 사용량이 없습니다. 일별 기록은 이 버전부터 쌓입니다.</div>;
         const n = (x: number) => x.toLocaleString("ko-KR");
+        const perModel = new Map<string, number>();
+        for (const r of rows) perModel.set(r.model, (perModel.get(r.model) ?? 0) + r.costUsd);
         const sum = rows.reduce(
           (a, r) => ({ requests: a.requests + r.requests, inputTokens: a.inputTokens + r.inputTokens, outputTokens: a.outputTokens + r.outputTokens, costUsd: a.costUsd + r.costUsd }),
           { requests: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 },
         );
         return (
+          <>
           <table style={{ width: "100%", fontSize: 12, borderCollapse: "collapse" }}>
             <thead>
               <tr style={{ textAlign: "right" }}>
                 <th style={{ textAlign: "left", fontWeight: 600 }}>기간</th>
+                <th style={{ textAlign: "left", fontWeight: 600 }}>모델</th>
                 <th style={{ fontWeight: 600 }}>요청</th>
                 <th style={{ fontWeight: 600 }}>입력 토큰</th>
                 <th style={{ fontWeight: 600 }}>출력 토큰</th>
-                <th style={{ fontWeight: 600 }}>예상 금액</th>
+                <th style={{ fontWeight: 600 }}>예상 금액 (USD / KRW)</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((r) => (
-                <tr key={r.label} style={{ textAlign: "right" }}>
+                <tr key={`${r.label}|${r.model}`} style={{ textAlign: "right" }}>
                   <td style={{ textAlign: "left" }}>{r.label}</td>
+                  <td style={{ textAlign: "left" }}>{r.model}</td>
                   <td>{n(r.requests)}</td>
                   <td>{n(r.inputTokens)}</td>
                   <td>{n(r.outputTokens)}</td>
@@ -368,6 +437,7 @@ export default function AiSettings() {
               ))}
               <tr style={{ textAlign: "right", fontWeight: 600, borderTop: "1px solid var(--border, #ccc)" }}>
                 <td style={{ textAlign: "left" }}>기준일 합계</td>
+                <td />
                 <td>{n(sum.requests)}</td>
                 <td>{n(sum.inputTokens)}</td>
                 <td>{n(sum.outputTokens)}</td>
@@ -375,6 +445,13 @@ export default function AiSettings() {
               </tr>
             </tbody>
           </table>
+          <div className="text-muted" style={{ fontSize: 12, marginTop: 6 }}>
+            모델별 기준일 합계:{" "}
+            {[...perModel.entries()].map(([m, usd]) => `${m} ${usd > 0 ? formatCostUsd(usd) : "금액 미계산(단가 없음)"}`).join(" · ")}
+            <br />
+            금액은 그때 입력해 둔 단가로 계산한 예상치이고, 단가를 넣지 않은 모델은 계산되지 않습니다. 원화는 위 환율로 환산합니다.
+          </div>
+          </>
         );
       })()}
       {totals && (
