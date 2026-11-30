@@ -4,9 +4,9 @@ import { loadAddressInfo, listMessagesInRange, type DayMessage, type RangeStats 
 import { loadTrackerConfig, loadTracked, fetchHits, findTracked, realHits } from "./tracking";
 import { downloadExport, type ExportFormat, type ExportOptions } from "./exportMessages";
 import { activeProvider, loadAiConfig, providerLabel } from "./aiProviders";
-import { countUncached, formatTokens, newUsageStats, summarizeMessages } from "./aiSummary";
+import { estimateRun, formatCostUsd, formatTokens, newUsageStats, summarizeMessages, type RunEstimate } from "./aiSummary";
 import KeywordChips from "./KeywordChips";
-import { DEFAULT_GROUPS, OTHER_GROUP, groupOf, loadGroups, saveGroups, type MailGroup } from "./groups";
+import { DEFAULT_GROUPS, DEFAULT_OTHER_GROUP, groupOf as groupOfRaw, loadGroups, loadOtherGroup, saveGroups, saveOtherGroup, type MailGroup } from "./groups";
 import "./DayView.css";
 
 type DirFilter = "all" | "received" | "sent";
@@ -31,6 +31,13 @@ function dayHeading(dateStr: string): string {
   return new Date(y, m - 1, d).toLocaleDateString("ko-KR", { month: "long", day: "numeric", weekday: "short" });
 }
 
+// "예상 토큰: 입력 ~12,000 · 출력 ~1,100 (합계 ~13,100) · 예상 US$0.01 · 대화 N건"
+function estimateText(est: RunEstimate): string {
+  const n = (x: number) => x.toLocaleString("ko-KR");
+  const cost = est.costUsd === null ? " · 금액은 AI 설정에 단가를 넣으면 계산됩니다" : ` · 예상 ${formatCostUsd(est.costUsd)}`;
+  return `예상 토큰: 입력 약 ${n(est.inputTokens)} · 출력 약 ${n(est.outputTokens)} (합계 약 ${n(est.inputTokens + est.outputTokens)})${cost} · 새로 요약할 대화 ${n(est.threads)}건 (대략적인 추정치)`;
+}
+
 export default function DayView() {
   const todayStr = toDateStr(new Date());
   const [from, setFrom] = useState(todayStr);
@@ -51,8 +58,13 @@ export default function DayView() {
   const [exportMsg, setExportMsg] = useState<string | null>(null);
   // Tokens / estimated cost of the last AI summary run.
   const [usageMsg, setUsageMsg] = useState<string | null>(null);
+  // Estimated tokens for the conversations that would be sent (nothing is sent to compute it).
+  const [estimating, setEstimating] = useState(false);
+  const [estimateMsg, setEstimateMsg] = useState<string | null>(null);
   const cancelRef = useRef(false);
   const [groups, setGroups] = useState<MailGroup[]>(DEFAULT_GROUPS);
+  const [otherName, setOtherName] = useState(DEFAULT_OTHER_GROUP);
+  const groupOf = (m: DayMessage, g: MailGroup[]) => groupOfRaw(m, g, otherName);
   const [groupFilter, setGroupFilter] = useState("all");
   const [editingGroups, setEditingGroups] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
@@ -64,6 +76,7 @@ export default function DayView() {
 
   useEffect(() => {
     loadGroups().then(setGroups).catch(() => {});
+    loadOtherGroup().then(setOtherName).catch(() => {});
     // The connected Gmail account plus its send-as aliases and the extras added in 설정.
     Promise.all([loadAddressInfo(), loadAliasConfig()])
       .then(([info, cfg]) => {
@@ -151,12 +164,26 @@ export default function DayView() {
   const received = messages?.filter((m) => m.direction === "received").length ?? 0;
   const sent = messages?.filter((m) => m.direction === "sent").length ?? 0;
   const byDir = messages?.filter((m) => filter === "all" || m.direction === filter) ?? [];
-  const groupNames = [...groups.map((g) => g.name), OTHER_GROUP];
+  const groupNames = [...groups.map((g) => g.name), otherName];
   const groupCount = (name: string) => byDir.filter((m) => groupOf(m, groups) === name).length;
   // A removed group can leave a stale selection behind; fall back to showing all.
   const activeGroup = groupNames.includes(groupFilter) ? groupFilter : "all";
   const shown = activeGroup === "all" ? byDir : byDir.filter((m) => groupOf(m, groups) === activeGroup);
   const isRange = from !== to;
+
+  async function runEstimate() {
+    setEstimateMsg(null);
+    setEstimating(true);
+    try {
+      const cfg = await loadAiConfig();
+      const est = await estimateRun(shown, cfg);
+      setEstimateMsg(est.threads === 0 ? "예상 토큰: 0 (모두 저장된 요약이 있어 새로 요청할 대화가 없습니다)" : estimateText(est));
+    } catch (e) {
+      setEstimateMsg(`예상 토큰을 계산하지 못했습니다: ${e instanceof Error ? e.message : e}`);
+    } finally {
+      setEstimating(false);
+    }
+  }
 
   async function runExport() {
     setExportMsg(null);
@@ -169,11 +196,19 @@ export default function DayView() {
         setExportMsg("설정 → AI 요약에서 API 키를 먼저 저장해 주세요.");
         return;
       }
-      const fresh = await countUncached(shown, cfg);
+      setExportMsg("예상 토큰 계산 중…");
+      let est: RunEstimate;
+      try {
+        est = await estimateRun(shown, cfg);
+      } finally {
+        setExportMsg(null);
+      }
+      const fresh = est.threads;
       if (
         fresh > 0 &&
         !window.confirm(
-          `대화 ${fresh}건을 ${providerLabel(cfg.active)}(${provider.model})로 요약합니다.\n\n` +
+          `대화 ${fresh}건을 ${providerLabel(cfg.active)}(${provider.model})로 요약합니다.\n` +
+            `${estimateText(est)}\n\n` +
             "· 각 메일이 속한 대화 전체(제목·보낸 사람·본문)가 해당 서비스로 전송됩니다.\n" +
             "· 서비스 이용료가 발생할 수 있습니다 (이미 요약한 메일은 저장본을 씁니다).\n\n계속할까요?",
         )
@@ -347,6 +382,23 @@ export default function DayView() {
               />
             </div>
           ))}
+          <div className="dv-group-card">
+            <div className="dv-group-row">
+              <input
+                className="dv-date dv-group-name"
+                defaultValue={otherName}
+                aria-label="어느 그룹에도 안 맞는 메일의 그룹 이름"
+                onBlur={(e) => {
+                  const name = e.target.value.trim();
+                  if (name && name !== otherName) {
+                    setOtherName(name);
+                    void saveOtherGroup(name);
+                  }
+                }}
+              />
+              <span className="text-muted">키워드가 맞지 않는 메일이 들어가는 그룹 (이름만 변경 가능)</span>
+            </div>
+          </div>
           <div className="dv-group-row">
             <button
               type="button"
@@ -379,11 +431,25 @@ export default function DayView() {
         >
           추출 ({shown.length}건)
         </button>
+        <button
+          type="button"
+          className="dv-preset"
+          disabled={!messages || shown.length === 0 || !!summarizing || estimating}
+          onClick={runEstimate}
+          title="요약을 보내지 않고, 새로 요약할 대화의 토큰과 금액을 미리 계산합니다 (일부 대화를 읽어 평균으로 추정)"
+        >
+          {estimating ? "계산 중…" : "예상 토큰"}
+        </button>
         <label className="dv-export-ai" title="설정 → AI 요약에서 저장한 API 키로 각 메일이 속한 대화 전체를 읽고 요약해 파일에 넣습니다">
           <input type="checkbox" checked={withSummary} onChange={(e) => setWithSummary(e.target.checked)} />
           AI 요약 포함
         </label>
       </div>
+      {estimateMsg && !summarizing && (
+        <div className="dv-export-status">
+          <span className="text-muted">{estimateMsg}</span>
+        </div>
+      )}
       {(summarizing || exportMsg || usageMsg) && (
         <div className="dv-export-status">
           {summarizing && (

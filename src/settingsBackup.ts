@@ -6,7 +6,9 @@ const BACKUP_KEYS = [
   "correo_tracked", // pixels minted for sent mail (links opens to mails)
   "correo_telegram", // bot token, chat id, watched addresses
   "correo_ai_config", // AI service keys and models
-  "correo_groups", // 노블/웹툰 grouping keywords
+  "correo_groups", // user-defined groups + keywords
+  "correo_other_group", // name of the fallback group
+  "correo_summary_prompt", // edited AI summary prompt
   "correo_aliases", // my addresses
   "correo_prefs", // 답장 screen filters
   "correo_panel_width",

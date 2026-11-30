@@ -12,7 +12,25 @@ import {
   type ProviderConfig,
   type ProviderId,
 } from "./aiProviders";
-import { formatCostUsd, loadUsageTotals, resetUsageTotals, type UsageTotals } from "./aiSummary";
+import {
+  DEFAULT_SUMMARY_PROMPT,
+  aggregateUsage,
+  formatCostUsd,
+  loadDailyUsage,
+  loadSummaryPrompt,
+  loadUsageTotals,
+  resetDailyUsage,
+  resetUsageTotals,
+  saveSummaryPrompt,
+  type DailyUsage,
+  type UsagePeriod,
+  type UsageTotals,
+} from "./aiSummary";
+
+function ymd(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
 
 // Settings block: one saved key per AI service, the selected one summarizes
 // mail in the date-range export.
@@ -27,6 +45,14 @@ export default function AiSettings() {
   const [loadingModels, setLoadingModels] = useState(false);
 
   const [totals, setTotals] = useState<UsageTotals | null>(null);
+  const [daily, setDaily] = useState<DailyUsage>({});
+  const [period, setPeriod] = useState<UsagePeriod>("day");
+  // Reference range of the usage table (local dates); blank = no limit on that side.
+  const [usageFrom, setUsageFrom] = useState(() => ymd(new Date(Date.now() - 29 * 86400000)));
+  const [usageTo, setUsageTo] = useState(() => ymd(new Date()));
+  const [prompt, setPrompt] = useState(DEFAULT_SUMMARY_PROMPT);
+  const [promptSaved, setPromptSaved] = useState(DEFAULT_SUMMARY_PROMPT);
+  const [promptMsg, setPromptMsg] = useState<string | null>(null);
 
   useEffect(() => {
     loadAiConfig().then((c) => {
@@ -34,7 +60,28 @@ export default function AiSettings() {
       setLoaded(true);
     });
     void loadUsageTotals().then(setTotals);
+    void loadDailyUsage().then(setDaily);
+    void loadSummaryPrompt().then((p) => {
+      setPrompt(p);
+      setPromptSaved(p);
+    });
   }, []);
+
+  async function savePrompt() {
+    await saveSummaryPrompt(prompt);
+    const now = await loadSummaryPrompt();
+    setPrompt(now);
+    setPromptSaved(now);
+    setPromptMsg("저장했습니다. 프롬프트가 바뀌었으므로 다음 추출부터 모든 대화를 새로 요약합니다(토큰 사용).");
+  }
+
+  async function restorePrompt() {
+    if (!window.confirm("프롬프트를 기본값으로 되돌립니다. 지금 입력한 내용은 사라집니다. 계속할까요?")) return;
+    await saveSummaryPrompt("");
+    setPrompt(DEFAULT_SUMMARY_PROMPT);
+    setPromptSaved(DEFAULT_SUMMARY_PROMPT);
+    setPromptMsg("기본 프롬프트로 되돌렸습니다.");
+  }
 
   // "" clears the price; anything that isn't a non-negative number is ignored.
   function setPrice(field: "priceIn" | "priceOut", text: string) {
@@ -46,7 +93,9 @@ export default function AiSettings() {
   async function resetTotals() {
     if (!window.confirm("누적 사용량을 0으로 되돌립니다. 계속할까요?")) return;
     await resetUsageTotals();
+    await resetDailyUsage();
     setTotals(await loadUsageTotals());
+    setDaily({});
   }
 
   const info = PROVIDERS.find((p) => p.id === cfg.active) ?? PROVIDERS[0];
@@ -221,6 +270,113 @@ export default function AiSettings() {
           {testMsg}
         </span>
       )}
+      <div className="st-block-title" style={{ marginTop: 14 }}>
+        요약 프롬프트
+      </div>
+      <div className="st-toggle-hint" style={{ marginBottom: 6 }}>
+        AI에게 보내는 지시문입니다. 요약의 형식·문체·반드시 넣을 항목을 여기서 고칠 수 있습니다. 바꾸면 이전 요약은 다시 쓰이지 않고 새로 요약합니다.
+        <b> &lt;thread&gt;</b> 안의 메일 내용은 이 지시문 뒤에 자동으로 붙으므로 따로 쓰지 않아도 됩니다.
+      </div>
+      <textarea
+        className="input"
+        style={{ width: "100%", minHeight: 260, fontSize: 12, lineHeight: 1.5, fontFamily: "inherit", resize: "vertical" }}
+        value={prompt}
+        onChange={(e) => {
+          setPrompt(e.target.value);
+          setPromptMsg(null);
+        }}
+        spellCheck={false}
+      />
+      <div style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 6, flexWrap: "wrap" }}>
+        <button className="btn btn-secondary" disabled={prompt === promptSaved} onClick={savePrompt}>
+          프롬프트 저장
+        </button>
+        <button className="btn btn-secondary" onClick={restorePrompt} disabled={promptSaved === DEFAULT_SUMMARY_PROMPT && prompt === promptSaved}>
+          기본값으로
+        </button>
+        <span className="text-muted" style={{ fontSize: 12 }}>
+          {promptMsg ?? (prompt !== promptSaved ? "저장하지 않은 변경이 있습니다." : promptSaved === DEFAULT_SUMMARY_PROMPT ? "기본 프롬프트 사용 중" : "내가 수정한 프롬프트 사용 중")}
+        </span>
+      </div>
+
+      <div className="st-block-title" style={{ marginTop: 14 }}>
+        AI 사용량
+      </div>
+      <div className="seg" style={{ margin: "6px 0" }}>
+        {(
+          [
+            ["day", "일간"],
+            ["week", "주간"],
+            ["month", "월간"],
+            ["quarter", "분기별"],
+          ] as Array<[UsagePeriod, string]>
+        ).map(([id, label]) => (
+          <label key={id} className="seg-opt">
+            <input type="radio" name="st-ai-period" checked={period === id} onChange={() => setPeriod(id)} />
+            {label}
+          </label>
+        ))}
+      </div>
+      <div style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 6, flexWrap: "wrap" }}>
+        <span className="text-muted" style={{ fontSize: 12 }}>
+          기준일
+        </span>
+        <input className="input" type="date" value={usageFrom} max={usageTo || undefined} onChange={(e) => setUsageFrom(e.target.value)} aria-label="시작일" />
+        <span>-</span>
+        <input className="input" type="date" value={usageTo} min={usageFrom || undefined} onChange={(e) => setUsageTo(e.target.value)} aria-label="종료일" />
+        <button
+          className="btn btn-secondary"
+          onClick={() => {
+            setUsageFrom("");
+            setUsageTo("");
+          }}
+        >
+          전체 기간
+        </button>
+      </div>
+      {(() => {
+        const inRange: DailyUsage = Object.fromEntries(
+          Object.entries(daily).filter(([day]) => (!usageFrom || day >= usageFrom) && (!usageTo || day <= usageTo)),
+        );
+        const rows = aggregateUsage(inRange, period);
+        if (rows.length === 0) return <div className="text-muted" style={{ fontSize: 12 }}>이 기간에 기록된 사용량이 없습니다. 일별 기록은 이 버전부터 쌓입니다.</div>;
+        const n = (x: number) => x.toLocaleString("ko-KR");
+        const sum = rows.reduce(
+          (a, r) => ({ requests: a.requests + r.requests, inputTokens: a.inputTokens + r.inputTokens, outputTokens: a.outputTokens + r.outputTokens, costUsd: a.costUsd + r.costUsd }),
+          { requests: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 },
+        );
+        return (
+          <table style={{ width: "100%", fontSize: 12, borderCollapse: "collapse" }}>
+            <thead>
+              <tr style={{ textAlign: "right" }}>
+                <th style={{ textAlign: "left", fontWeight: 600 }}>기간</th>
+                <th style={{ fontWeight: 600 }}>요청</th>
+                <th style={{ fontWeight: 600 }}>입력 토큰</th>
+                <th style={{ fontWeight: 600 }}>출력 토큰</th>
+                <th style={{ fontWeight: 600 }}>예상 금액</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.label} style={{ textAlign: "right" }}>
+                  <td style={{ textAlign: "left" }}>{r.label}</td>
+                  <td>{n(r.requests)}</td>
+                  <td>{n(r.inputTokens)}</td>
+                  <td>{n(r.outputTokens)}</td>
+                  <td>{r.costUsd > 0 ? formatCostUsd(r.costUsd) : "-"}</td>
+                </tr>
+              ))}
+              <tr style={{ textAlign: "right", fontWeight: 600, borderTop: "1px solid var(--border, #ccc)" }}>
+                <td style={{ textAlign: "left" }}>기준일 합계</td>
+                <td>{n(sum.requests)}</td>
+                <td>{n(sum.inputTokens)}</td>
+                <td>{n(sum.outputTokens)}</td>
+                <td>{sum.costUsd > 0 ? formatCostUsd(sum.costUsd) : "-"}</td>
+              </tr>
+            </tbody>
+          </table>
+        );
+      })()}
       {totals && (
         <div className="text-muted" style={{ fontSize: 12, marginTop: 10 }}>
           누적 사용량 ({new Date(totals.since).toLocaleDateString("ko-KR")}부터): 요청 {totals.requests.toLocaleString("ko-KR")}건 · 입력{" "}
