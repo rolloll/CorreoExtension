@@ -262,25 +262,7 @@ export default function TelegramSettings() {
             <input type="checkbox" checked={cfg.includeCc} onChange={(e) => update({ includeCc: e.target.checked })} />
             참조(Cc)로 받은 메일도 알림
           </label>
-          <div className="st-toggle-hint" style={{ margin: "8px 0 4px" }}>
-            알림을 받지 않을 보낸 사람 (받는 사람이 위 계정이어도 알리지 않음 — 주소 또는 @도메인)
-          </div>
-          <KeywordChips
-            keywords={cfg.blockedSenders}
-            onChange={(blockedSenders) => update({ blockedSenders })}
-            placeholder="차단할 주소 입력 후 Enter (예: no-reply@a.com, @b.com)"
-            normalize={(s) => s.toLowerCase()}
-          />
-          <div className="st-toggle-hint" style={{ margin: "8px 0 4px" }}>
-            항상 알림 받을 보낸 사람 (받는 사람이 위 계정이 아니어도 알림 — 주소 또는 @도메인. 차단 목록에도 있으면 차단이 우선)
-          </div>
-          <KeywordChips
-            keywords={cfg.alwaysSenders}
-            onChange={(alwaysSenders) => update({ alwaysSenders })}
-            placeholder="항상 알릴 주소 입력 후 Enter"
-            normalize={(s) => s.toLowerCase()}
-          />
-          <button className="btn btn-secondary" style={{ marginTop: 8 }} disabled={!ready} onClick={test}>
+          <button className="btn btn-secondary" disabled={!ready} onClick={test}>
             테스트 전송
           </button>
           <button className="btn btn-ghost" style={{ marginLeft: 6 }} onClick={() => setShowGuide(true)}>
@@ -293,6 +275,32 @@ export default function TelegramSettings() {
           )}
         </>
       )}
+
+      <div className="st-block-title" style={{ marginTop: 16 }}>
+        보낸 사람별 알림 켜기/끄기
+      </div>
+      <div className="st-toggle-hint" style={{ marginBottom: 6 }}>
+        받는 사람이 누구든, 특정 보낸 사람의 메일을 <b>항상 알리거나(켜기)</b> <b>절대 알리지 않을(끄기)</b> 수 있습니다. 보낸 주소 하나(<span className="sg-code">a@b.com</span>)나
+        도메인 전체(<span className="sg-code">@b.com</span>)를 넣으세요. 두 곳에 모두 있으면 끄기가 우선입니다.
+      </div>
+      <div className="st-toggle-hint" style={{ marginBottom: 4 }}>
+        <b>항상 알림 받을 보낸 사람</b> (받는 사람이 위 계정이 아니어도 알림)
+      </div>
+      <KeywordChips
+        keywords={cfg.alwaysSenders}
+        onChange={(alwaysSenders) => update({ alwaysSenders })}
+        placeholder="항상 알릴 주소 입력 후 Enter"
+        normalize={(s) => s.toLowerCase()}
+      />
+      <div className="st-toggle-hint" style={{ margin: "10px 0 4px" }}>
+        <b>알림 받지 않을 보낸 사람</b> (받는 사람이 위 계정이어도 알리지 않음)
+      </div>
+      <KeywordChips
+        keywords={cfg.blockedSenders}
+        onChange={(blockedSenders) => update({ blockedSenders })}
+        placeholder="차단할 주소 입력 후 Enter (예: no-reply@a.com, @b.com)"
+        normalize={(s) => s.toLowerCase()}
+      />
     </div>
   );
 }

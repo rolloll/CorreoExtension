@@ -235,7 +235,7 @@ export function formatCostUsd(usd: number): string {
 // "입력 12,345 · 출력 1,234 토큰 · 예상 US$0.0123" (cost only when a price is set)
 export function formatTokens(inputTokens: number, outputTokens: number, costUsd: number | null): string {
   const n = (x: number) => x.toLocaleString("ko-KR");
-  const cost = costUsd === null ? " · 금액은 AI 설정에 단가를 넣으면 계산됩니다" : ` · 예상 ${formatCostUsd(costUsd)}`;
+  const cost = costUsd === null ? " · 금액은 AI 설정 탭에 단가를 넣으면 계산됩니다" : ` · 예상 ${formatCostUsd(costUsd)}`;
   return `입력 ${n(inputTokens)} · 출력 ${n(outputTokens)} 토큰 (합계 ${n(inputTokens + outputTokens)})${cost}`;
 }
 

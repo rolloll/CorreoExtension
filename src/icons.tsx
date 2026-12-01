@@ -29,6 +29,24 @@ export function IconHome({ size = 18, ...props }: IconProps) {
   );
 }
 
+export function IconSparkles({ size = 18, ...props }: IconProps) {
+  return (
+    <svg {...base(size, props)}>
+      <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"></path>
+      <path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"></path>
+    </svg>
+  );
+}
+
+export function IconBell({ size = 18, ...props }: IconProps) {
+  return (
+    <svg {...base(size, props)}>
+      <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path>
+      <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"></path>
+    </svg>
+  );
+}
+
 export function IconLabel({ size = 18, ...props }: IconProps) {
   return (
     <svg {...base(size, props)}>

@@ -9,10 +9,12 @@ import Contacts from "./Contacts";
 import Settings from "./Settings";
 import DayView from "./DayView";
 import UpdatePrompt from "./UpdatePrompt";
-import { IconHome, IconCalendar, IconLabel, IconContacts, IconSettings, IconRefresh, IconX } from "./icons";
+import AiPage from "./AiPage";
+import AlertPage from "./AlertPage";
+import { IconHome, IconCalendar, IconLabel, IconContacts, IconSettings, IconSparkles, IconBell, IconRefresh, IconX } from "./icons";
 import "./Shell.css";
 
-export type View = "home" | "day" | "labels" | "contacts" | "settings";
+export type View = "home" | "day" | "labels" | "contacts" | "ai" | "alerts" | "settings";
 export type HomeFilter = "me" | "them" | "today";
 
 // Persisted so the toolbar popup (popup.js, a plain script with no access
@@ -56,6 +58,8 @@ const RAIL_ICONS: Record<View, ComponentType<{ size?: number }>> = {
   day: IconCalendar,
   labels: IconLabel,
   contacts: IconContacts,
+  ai: IconSparkles,
+  alerts: IconBell,
   settings: IconSettings,
 };
 
@@ -177,6 +181,8 @@ export default function Shell({
     ["day", "기간", 0],
     ["labels", "라벨", 0],
     ["contacts", "주소록", 0],
+    ["ai", "AI 설정", 0],
+    ["alerts", "알람", 0],
     ["settings", "설정", 0],
   ];
 
@@ -241,6 +247,8 @@ export default function Shell({
           {view === "contacts" && (
             <Contacts summary={summary} days={days} onCreateRule={goToLabelsWithAddress} />
           )}
+          {view === "ai" && <AiPage />}
+          {view === "alerts" && <AlertPage />}
           {view === "settings" && (
             <Settings
               account={account}

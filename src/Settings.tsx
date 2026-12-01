@@ -1,9 +1,7 @@
 import { useEffect, useState } from "react";
 import { loadAddressInfo, setUpCcOnlySeparation, type AddressInfo } from "./gmail/api";
 import { isValidAddress, loadAliasConfig, normalizeAddress, saveAliasConfig, type AliasConfig } from "./aliases";
-import AiSettings from "./AiSettings";
 import BackupSettings from "./BackupSettings";
-import TelegramSettings from "./TelegramSettings";
 import { checkForUpdate, loadUpdateInfo, type UpdateInfo } from "./updateCheck";
 import TrackerGuide from "./TrackerGuide";
 import { loadTrackerConfig, saveTrackerConfig, testTrackerConnection, type TrackerConfig } from "./tracking";
@@ -370,8 +368,6 @@ export default function Settings({
         )}
       </div>
 
-      <TelegramSettings />
-      <AiSettings />
       <BackupSettings />
 
       <button className="btn btn-secondary st-eml-btn" onClick={openEmlViewer}>

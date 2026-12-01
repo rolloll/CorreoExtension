@@ -34,7 +34,7 @@ function dayHeading(dateStr: string): string {
 // "예상 토큰: 입력 ~12,000 · 출력 ~1,100 (합계 ~13,100) · 예상 US$0.01 · 대화 N건"
 function estimateText(est: RunEstimate): string {
   const n = (x: number) => x.toLocaleString("ko-KR");
-  const cost = est.costUsd === null ? " · 금액은 AI 설정에 단가를 넣으면 계산됩니다" : ` · 예상 ${formatCostUsd(est.costUsd)}`;
+  const cost = est.costUsd === null ? " · 금액은 AI 설정 탭에 단가를 넣으면 계산됩니다" : ` · 예상 ${formatCostUsd(est.costUsd)}`;
   return `예상 토큰: 입력 약 ${n(est.inputTokens)} · 출력 약 ${n(est.outputTokens)} (합계 약 ${n(est.inputTokens + est.outputTokens)})${cost} · 새로 요약할 대화 ${n(est.threads)}건 (대략적인 추정치)`;
 }
 
@@ -195,7 +195,7 @@ export default function DayView() {
       const cfg = await loadAiConfig();
       const provider = activeProvider(cfg);
       if (!provider.apiKey.trim()) {
-        setExportMsg("설정 → AI 요약에서 API 키를 먼저 저장해 주세요.");
+        setExportMsg("AI 설정 탭에서 API 키를 먼저 저장해 주세요.");
         return;
       }
       setExportMsg("예상 토큰 계산 중…");
@@ -443,7 +443,7 @@ export default function DayView() {
         >
           {estimating ? "계산 중…" : "예상 토큰"}
         </button>
-        <label className="dv-export-ai" title="설정 → AI 요약에서 저장한 API 키로 각 메일이 속한 대화 전체를 읽고 요약해 파일에 넣습니다">
+        <label className="dv-export-ai" title="AI 설정 탭에서 저장한 API 키로 각 메일이 속한 대화 전체를 읽고 요약해 파일에 넣습니다">
           <input type="checkbox" checked={withSummary} onChange={(e) => setWithSummary(e.target.checked)} />
           AI 요약 포함
         </label>
