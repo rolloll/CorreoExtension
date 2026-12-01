@@ -13,6 +13,10 @@
  *   BLOCKED_SENDERS : 받는 사람이 감시 주소여도 절대 알리지 않을 보낸 사람, 쉼표로 구분 (선택)
  *                     주소(a@b.com) 또는 도메인(@b.com). 항상 알림 목록보다 우선합니다.
  *   ALWAYS_SENDERS  : 받는 사람이 감시 주소가 아니어도 항상 알릴 보낸 사람, 쉼표로 구분 (선택)
+ *
+ * 차단/항상 알림 목록은 Correo 확장의 [알람] 탭에서 바꾸면 자동으로 전달됩니다.
+ * Correo가 Gmail 임시보관함에 '[Correo-alert-config]' 초안 한 통을 만들어 두고, 이 스크립트가
+ * 그 초안을 읽습니다 (위 속성 값과 합쳐 사용). 이 초안을 지우면 마지막으로 읽은 값을 계속 씁니다.
  */
 
 var MAX_INDIVIDUAL = 10;     // 한 번에 개별 알림은 최대 10건, 나머지는 요약 1건
@@ -39,8 +43,9 @@ function run_() {
     .map(function (s) { return s.trim().toLowerCase(); })
     .filter(Boolean);
   var includeCc = (props.getProperty('INCLUDE_CC') || '').trim().toLowerCase() === 'true';
-  var blocked = list_(props.getProperty('BLOCKED_SENDERS'));
-  var always = list_(props.getProperty('ALWAYS_SENDERS')).map(function (s) { return s.replace(/^@/, ''); });
+  var synced = syncedLists_(props);
+  var blocked = list_(props.getProperty('BLOCKED_SENDERS')).concat(synced.blocked);
+  var always = list_(props.getProperty('ALWAYS_SENDERS')).concat(synced.always).map(function (s) { return s.replace(/^@/, ''); });
 
   if (!token || !chatId || (addrs.length === 0 && always.length === 0)) {
     console.warn('설정이 비어 있습니다. BOT_TOKEN / CHAT_ID / ADDRESSES 스크립트 속성을 확인하세요.');
@@ -143,6 +148,33 @@ function send_(token, chatId, text) {
   if (res.getResponseCode() !== 200 || !body.ok) {
     throw new Error((body && body.description) || ('텔레그램 오류 (' + res.getResponseCode() + ')'));
   }
+}
+
+/** Correo가 만든 설정 초안에서 목록을 읽습니다. 초안이 없으면 마지막으로 읽은 값을 씁니다. */
+function syncedLists_(props) {
+  var out = { blocked: [], always: [] };
+  try {
+    var best = null;
+    GmailApp.search('in:drafts subject:Correo-alert-config', 0, 5).forEach(function (thread) {
+      thread.getMessages().forEach(function (msg) {
+        if (msg.isDraft() && (!best || msg.getDate() > best.getDate())) best = msg;
+      });
+    });
+    if (best) {
+      var cfg = JSON.parse(best.getPlainBody());
+      out.blocked = list_((cfg.blocked || []).join(','));
+      out.always = list_((cfg.always || []).join(','));
+      props.setProperty('SYNCED_LISTS', JSON.stringify(out));
+      return out;
+    }
+  } catch (e) {
+    console.warn('알림 설정 초안을 읽지 못했습니다: ' + e);
+  }
+  try {
+    var saved = JSON.parse(props.getProperty('SYNCED_LISTS') || 'null');
+    if (saved) return { blocked: saved.blocked || [], always: saved.always || [] };
+  } catch (e) {}
+  return out;
 }
 
 function list_(s) {

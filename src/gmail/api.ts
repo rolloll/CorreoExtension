@@ -1518,6 +1518,43 @@ export interface IncomingMail {
   timeMs: number;
 }
 
+// ---- Hand the alert sender lists to the Apps Script alarm ----
+// The script can't read the extension's storage, so the lists go into one Gmail
+// draft (only the account owner can make a draft, so nobody else can change
+// them); the script reads that draft. No label is created and nothing is sent.
+
+const ALERT_CONFIG_SUBJECT = "[Correo-alert-config] 알림 설정 (수정·삭제하지 마세요)";
+
+export async function saveAlertListsDraft(blocked: string[], always: string[]): Promise<void> {
+  const body = JSON.stringify({ v: 1, blocked, always, savedAt: Date.now() });
+  const raw = base64UrlEncodeText(
+    [
+      `Subject: ${encodeMimeWord(ALERT_CONFIG_SUBJECT)}`,
+      "MIME-Version: 1.0",
+      "Content-Type: text/plain; charset=UTF-8",
+      "Content-Transfer-Encoding: base64",
+      "",
+      wrapBase64(btoa(unescape(encodeURIComponent(body)))),
+    ].join("\r\n"),
+  );
+  const found = await gmailJson<{ drafts?: { id: string }[] }>(
+    `/drafts?q=${encodeURIComponent("subject:Correo-alert-config")}&maxResults=10`,
+    "알림 설정 초안 조회",
+  );
+  const [first, ...extra] = found.drafts ?? [];
+  const json = { "Content-Type": "application/json" };
+  if (first) {
+    await gmailJson(`/drafts/${first.id}`, "알림 설정 초안 저장", {
+      method: "PUT",
+      headers: json,
+      body: JSON.stringify({ id: first.id, message: { raw } }),
+    });
+  } else {
+    await gmailJson("/drafts", "알림 설정 초안 저장", { method: "POST", headers: json, body: JSON.stringify({ message: { raw } }) });
+  }
+  for (const d of extra) await gmailJson(`/drafts/${d.id}`, "알림 설정 초안 정리", { method: "DELETE" }).catch(() => {});
+}
+
 // A listed entry (blocked / always-alert sender) is a full address ("a@b.com") or a whole domain ("@b.com" or "b.com").
 export function isBlockedSender(fromAddrs: string[], blocked: string[]): boolean {
   const rules = blocked.map((b) => b.trim().toLowerCase()).filter(Boolean);

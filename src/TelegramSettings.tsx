@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { saveAlertListsDraft } from "./gmail/api";
 import KeywordChips from "./KeywordChips";
 import SetupGuide, { openLink, type GuideStep } from "./SetupGuide";
 import {
@@ -26,6 +27,19 @@ export default function TelegramSettings() {
   const [botErr, setBotErr] = useState<string | null>(null);
   const [acked, setAcked] = useState(false);
   const [testOk, setTestOk] = useState(false);
+  // Hand-off of the sender lists to the Apps Script alarm (through a Gmail draft).
+  const [syncMsg, setSyncMsg] = useState<string | null>(null);
+  const syncTimer = useRef<number | undefined>(undefined);
+
+  async function syncLists(blocked: string[], always: string[]) {
+    setSyncMsg("구글 스크립트에 전달 중…");
+    try {
+      await saveAlertListsDraft(blocked, always);
+      setSyncMsg(`구글 스크립트에 전달했습니다 (${new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" })}). 스크립트가 1분 안에 반영합니다.`);
+    } catch (e) {
+      setSyncMsg(`구글 스크립트에 전달하지 못했습니다: ${e instanceof Error ? e.message : e}`);
+    }
+  }
 
   useEffect(() => {
     loadTelegramConfig().then((c) => {
@@ -41,6 +55,11 @@ export default function TelegramSettings() {
     setCfg(next);
     setMsg(null);
     if (loaded) void saveTelegramConfig({ ...next, botToken: next.botToken.trim(), chatId: next.chatId.trim() });
+    // The script alarm gets the sender lists automatically a moment after they change.
+    if (loaded && ("blockedSenders" in patch || "alwaysSenders" in patch)) {
+      window.clearTimeout(syncTimer.current);
+      syncTimer.current = window.setTimeout(() => void syncLists(next.blockedSenders, next.alwaysSenders), 1200);
+    }
   }
 
   // Validate the token as soon as it looks like one.
@@ -301,6 +320,14 @@ export default function TelegramSettings() {
         placeholder="차단할 주소 입력 후 Enter (예: no-reply@a.com, @b.com)"
         normalize={(s) => s.toLowerCase()}
       />
+      <div className="text-muted" style={{ fontSize: 12, marginTop: 8 }}>
+        이 두 목록은 구글에 올려 둔 알림 스크립트(Apps Script)에도 자동으로 전달됩니다. Gmail 임시보관함에 있는 '[Correo-alert-config]' 초안 한 통을
+        통해 전달하므로 지우거나 고치지 마세요.{" "}
+        <button className="btn btn-secondary" onClick={() => void syncLists(cfg.blockedSenders, cfg.alwaysSenders)}>
+          지금 전달
+        </button>{" "}
+        {syncMsg}
+      </div>
     </div>
   );
 }
