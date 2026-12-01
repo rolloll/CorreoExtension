@@ -10,6 +10,9 @@
  *   CHAT_ID    : 알림 받을 채팅 ID (모르면 findChatId() 실행 후 로그 확인)
  *   ADDRESSES  : 감시할 주소, 쉼표로 구분 (예: raphie@samyangcnc.com,marketing@samyangcnc.com)
  *   INCLUDE_CC : 참조도 알림받으려면 true (선택)
+ *   BLOCKED_SENDERS : 받는 사람이 감시 주소여도 절대 알리지 않을 보낸 사람, 쉼표로 구분 (선택)
+ *                     주소(a@b.com) 또는 도메인(@b.com). 항상 알림 목록보다 우선합니다.
+ *   ALWAYS_SENDERS  : 받는 사람이 감시 주소가 아니어도 항상 알릴 보낸 사람, 쉼표로 구분 (선택)
  */
 
 var MAX_INDIVIDUAL = 10;     // 한 번에 개별 알림은 최대 10건, 나머지는 요약 1건
@@ -36,8 +39,10 @@ function run_() {
     .map(function (s) { return s.trim().toLowerCase(); })
     .filter(Boolean);
   var includeCc = (props.getProperty('INCLUDE_CC') || '').trim().toLowerCase() === 'true';
+  var blocked = list_(props.getProperty('BLOCKED_SENDERS'));
+  var always = list_(props.getProperty('ALWAYS_SENDERS')).map(function (s) { return s.replace(/^@/, ''); });
 
-  if (!token || !chatId || addrs.length === 0) {
+  if (!token || !chatId || (addrs.length === 0 && always.length === 0)) {
     console.warn('설정이 비어 있습니다. BOT_TOKEN / CHAT_ID / ADDRESSES 스크립트 속성을 확인하세요.');
     return;
   }
@@ -57,6 +62,7 @@ function run_() {
     terms.push('to:' + a);
     if (includeCc) terms.push('cc:' + a);
   });
+  always.forEach(function (a) { terms.push('from:' + a); });
   // 라벨 규칙으로 받은편지함을 건너뛴(보관처리된) 메일도 알립니다. 보낸 메일은 받은편지함에 있을 때만 포함.
   var query = 'after:' + after + ' -in:drafts (in:inbox OR -in:sent) {' + terms.join(' ') + '}';
 
@@ -70,13 +76,16 @@ function run_() {
       var id = msg.getId();
       if (seen[id] || msg.isDraft() || msg.isInTrash()) return;
       if (msg.getDate().getTime() / 1000 < after) return;
-      if (extractEmails_(msg.getFrom()).some(function (e) { return mine[e]; })) return; // 내가 보낸 메일 제외
+      var fromEmails = extractEmails_(msg.getFrom());
+      if (fromEmails.some(function (e) { return mine[e]; })) return; // 내가 보낸 메일 제외
+      if (senderListed_(fromEmails, blocked)) return; // 차단한 보낸 사람은 절대 알리지 않음
       var to = extractEmails_(msg.getTo());
       var cc = includeCc ? extractEmails_(msg.getCc()) : [];
       var matched = null;
       for (var i = 0; i < addrs.length && !matched; i++) {
         if (to.indexOf(addrs[i]) !== -1 || cc.indexOf(addrs[i]) !== -1) matched = addrs[i];
       }
+      if (!matched && senderListed_(fromEmails, always)) matched = '(항상 알림 보낸 사람)';
       if (matched) {
         found.push({
           id: id,
@@ -134,6 +143,20 @@ function send_(token, chatId, text) {
   if (res.getResponseCode() !== 200 || !body.ok) {
     throw new Error((body && body.description) || ('텔레그램 오류 (' + res.getResponseCode() + ')'));
   }
+}
+
+function list_(s) {
+  return (s || '').split(',').map(function (x) { return x.trim().toLowerCase(); }).filter(Boolean);
+}
+
+// 목록의 항목은 전체 주소(a@b.com) 또는 도메인(@b.com / b.com)
+function senderListed_(fromEmails, rules) {
+  return fromEmails.some(function (addr) {
+    var domain = addr.slice(addr.indexOf('@') + 1);
+    return rules.some(function (r) {
+      return (r.indexOf('@') !== -1 && r.charAt(0) !== '@') ? r === addr : r.replace(/^@/, '') === domain;
+    });
+  });
 }
 
 function extractEmails_(s) {
