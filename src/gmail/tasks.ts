@@ -37,12 +37,45 @@ async function getDefaultTaskListId(): Promise<string> {
   return first.id;
 }
 
-export async function addThreadAsTask(threadId: string, title: string): Promise<void> {
+const THREAD_LINK = /mail\.google\.com\/mail\/u\/\d+\/#all\/([0-9a-zA-Z]+)/;
+
+// Returns the id of the task it created.
+export async function addThreadAsTask(threadId: string, title: string): Promise<string> {
   const taskListId = await getDefaultTaskListId();
   const link = `https://mail.google.com/mail/u/0/#all/${threadId}`;
-  await tasksJson(`/lists/${taskListId}/tasks`, "할 일 추가", {
+  const task = await tasksJson<{ id: string }>(`/lists/${taskListId}/tasks`, "할 일 추가", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ title, notes: link }),
   });
+  return task.id;
+}
+
+// threadId -> id of the open (not completed) task made from that conversation.
+// A task made by addThreadAsTask carries the conversation's link in its notes,
+// which is how a mail is recognised as "already a task" after a reload.
+export async function loadTaskedThreads(): Promise<Record<string, string>> {
+  const listId = await getDefaultTaskListId();
+  const out: Record<string, string> = {};
+  let pageToken: string | undefined;
+  let pages = 0;
+  do {
+    const params = new URLSearchParams({ maxResults: "100", showCompleted: "false", showHidden: "false" });
+    if (pageToken) params.set("pageToken", pageToken);
+    const data = await tasksJson<{ items?: { id: string; notes?: string; status?: string }[]; nextPageToken?: string }>(
+      `/lists/${listId}/tasks?${params.toString()}`,
+      "할 일 목록 조회",
+    );
+    for (const t of data.items ?? []) {
+      const m = (t.notes ?? "").match(THREAD_LINK);
+      if (m && t.status !== "completed") out[m[1]] = t.id;
+    }
+    pageToken = data.nextPageToken;
+  } while (pageToken && ++pages < 20);
+  return out;
+}
+
+export async function removeTask(taskId: string): Promise<void> {
+  const listId = await getDefaultTaskListId();
+  await tasksJson(`/lists/${listId}/tasks/${taskId}`, "할 일 삭제", { method: "DELETE" });
 }

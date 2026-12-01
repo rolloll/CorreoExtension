@@ -3,12 +3,13 @@ import { getThreadAddresses, type ThreadAddresses } from "./gmail/api";
 import type { ActivitySummary, ThreadFlag, ThreadTag } from "./types";
 import type { HomeFilter } from "./Shell";
 import { visibleFlags } from "./Shell";
-import { addThreadAsTask } from "./gmail/tasks";
+import { addThreadAsTask, loadTaskedThreads, removeTask } from "./gmail/tasks";
+import { openThreadInGmail } from "./openMode";
 import { IconCheck, IconChevronDown, IconClipboard } from "./icons";
 import "./Home.css";
 
 function openThread(threadId: string) {
-  void chrome.tabs.create({ url: `https://mail.google.com/mail/u/0/#all/${threadId}` });
+  void openThreadInGmail(threadId);
 }
 
 function isToday(ms: number): boolean {
@@ -152,7 +153,13 @@ export default function Home({
     );
   }
   const [resolvingId, setResolvingId] = useState<string | null>(null);
-  const [taskDone, setTaskDone] = useState<Record<string, boolean>>({});
+  // threadId -> id of the Google Task made from it (read back from Tasks, so it survives reloads)
+  const [taskOf, setTaskOf] = useState<Record<string, string>>({});
+  useEffect(() => {
+    loadTaskedThreads()
+      .then(setTaskOf)
+      .catch(() => {});
+  }, []);
   const [taskBusy, setTaskBusy] = useState<string | null>(null);
 
   const todayLabel = useMemo(
@@ -215,11 +222,20 @@ export default function Home({
   const filterNote = excl.length ? `${excl.join("·")} 제외됨` : "모든 메일 표시";
 
   async function handleTask(threadId: string, subject: string) {
-    if (taskDone[threadId]) return;
     setTaskBusy(threadId);
     try {
-      await addThreadAsTask(threadId, subject);
-      setTaskDone((prev) => ({ ...prev, [threadId]: true }));
+      const existing = taskOf[threadId];
+      if (existing) {
+        await removeTask(existing);
+        setTaskOf((prev) => {
+          const next = { ...prev };
+          delete next[threadId];
+          return next;
+        });
+      } else {
+        const id = await addThreadAsTask(threadId, subject);
+        setTaskOf((prev) => ({ ...prev, [threadId]: id }));
+      }
     } finally {
       setTaskBusy(null);
     }
@@ -357,7 +373,7 @@ export default function Home({
                               disabled={taskBusy === it.threadId}
                               onClick={() => handleTask(it.threadId, it.subject)}
                             >
-                              {taskDone[it.threadId] ? "할 일 추가됨" : taskBusy === it.threadId ? "추가 중…" : "할 일로"}
+                              {taskBusy === it.threadId ? "처리 중…" : taskOf[it.threadId] ? "할 일에서 제거" : "할 일로"}
                             </button>
                             <button
                               className="btn btn-secondary"

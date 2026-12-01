@@ -1,8 +1,11 @@
+import { openThreadInGmail } from "./openMode";
 import { useEffect, useRef, useState } from "react";
 import { loadAliasConfig, normalizeAddress } from "./aliases";
 import { loadAddressInfo, listMessagesInRange, type DayMessage, type RangeStats } from "./gmail/api";
 import { loadTrackerConfig, loadTracked, fetchHits, findTracked, realHits } from "./tracking";
 import { downloadExport, type ExportFormat, type ExportOptions } from "./exportMessages";
+import { SORTA_FOLDER, sendToSorta } from "./sortaExport";
+import { checkSortaInstalled } from "./sortaBridge";
 import { activeProvider, loadAiConfig, providerLabel } from "./aiProviders";
 import { estimateRun, formatCostUsd, formatTokens, loadKrwRate, newUsageStats, summarizeMessages, type RunEstimate } from "./aiSummary";
 import KeywordChips from "./KeywordChips";
@@ -23,7 +26,7 @@ function daysAgo(n: number): string {
 }
 
 function openThread(threadId: string) {
-  void chrome.tabs.create({ url: `https://mail.google.com/mail/u/0/#all/${threadId}` });
+  void openThreadInGmail(threadId);
 }
 
 function dayHeading(dateStr: string): string {
@@ -56,6 +59,20 @@ export default function DayView() {
   const [withSummary, setWithSummary] = useState(false);
   const [summarizing, setSummarizing] = useState<{ done: number; total: number } | null>(null);
   const [exportMsg, setExportMsg] = useState<string | null>(null);
+  // Hand-over to Sorta (saves each mail as .eml into Downloads/Sorta-inbox).
+  const [sortaMsg, setSortaMsg] = useState<string | null>(null);
+  const [sortaBusy, setSortaBusy] = useState(false);
+  // The Send-to-Sorta buttons exist only while Sorta is installed on this PC (answers the native-host ping).
+  const [sortaReady, setSortaReady] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    void checkSortaInstalled().then((s) => {
+      if (alive) setSortaReady(s.installed);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
   // Tokens / estimated cost of the last AI summary run.
   const [usageMsg, setUsageMsg] = useState<string | null>(null);
   // Estimated tokens for the conversations that would be sent (nothing is sent to compute it).
@@ -253,6 +270,30 @@ export default function DayView() {
     downloadExport(shown, exportFormat, from, to, opts);
   }
 
+  async function runSorta(list: DayMessage[]) {
+    if (list.length === 0 || sortaBusy) return;
+    if (
+      list.length > 1 &&
+      !window.confirm(
+        `메일 ${list.length}통의 원본(.eml, 첨부파일 포함)을 다운로드 폴더의 ${SORTA_FOLDER}에 저장합니다.\n` +
+          "Sorta가 실행 중이면 첨부파일을 자동으로 꺼내 정리합니다.\n\n계속할까요?",
+      )
+    ) {
+      return;
+    }
+    setSortaBusy(true);
+    setSortaMsg(`Sorta로 보내는 중… 0/${list.length}`);
+    try {
+      const r = await sendToSorta(list, { onProgress: (done, total) => setSortaMsg(`Sorta로 보내는 중… ${done}/${total}`) });
+      const failed = r.failed.length ? ` · 실패 ${r.failed.length}통 (${r.failed[0]})` : "";
+      setSortaMsg(`${r.saved}통을 다운로드\\${SORTA_FOLDER}에 저장했습니다. Sorta가 켜져 있으면 곧 첨부파일이 정리됩니다.${failed}`);
+    } catch (e) {
+      setSortaMsg(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSortaBusy(false);
+    }
+  }
+
   function updateGroups(next: MailGroup[]) {
     setGroups(next);
     void saveGroups(next);
@@ -447,7 +488,23 @@ export default function DayView() {
           <input type="checkbox" checked={withSummary} onChange={(e) => setWithSummary(e.target.checked)} />
           AI 요약 포함
         </label>
+        {sortaReady && (
+          <button
+            type="button"
+            className="dv-preset"
+            disabled={!messages || shown.length === 0 || !!summarizing || sortaBusy}
+            onClick={() => void runSorta(shown)}
+            title={`표시된 메일의 원본(.eml, 첨부 포함)을 다운로드\\${SORTA_FOLDER} 폴더에 저장합니다. Sorta가 이 폴더를 지켜보다가 첨부파일을 꺼내 정해 둔 이름으로 정리합니다.`}
+          >
+            {sortaBusy ? "보내는 중…" : `Sorta로 보내기 (${shown.length}건)`}
+          </button>
+        )}
       </div>
+      {sortaReady && sortaMsg && (
+        <div className="dv-export-status">
+          <span className="text-muted">{sortaMsg}</span>
+        </div>
+      )}
       {estimateMsg && !summarizing && (
         <div className="dv-export-status">
           <span className="text-muted">{estimateMsg}</span>
@@ -524,6 +581,21 @@ export default function DayView() {
                     <span className="dv-item-time">
                       {new Date(m.timeMs).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false })}
                     </span>
+                    {sortaReady && (
+                      <button
+                        type="button"
+                        className="dv-preset"
+                        style={{ marginLeft: 6, padding: "0 8px" }}
+                        disabled={sortaBusy}
+                        title="이 메일의 원본(.eml, 첨부 포함)을 Sorta로 보냅니다"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void runSorta([m]);
+                        }}
+                      >
+                        Sorta
+                      </button>
+                    )}
                   </div>
                   <div className="dv-item-subject">
                     <span className="dv-group-tag">{groupOf(m, groups)}</span>

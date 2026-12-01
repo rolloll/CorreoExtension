@@ -1,3 +1,4 @@
+import { openThreadInGmail } from "./openMode";
 import { useEffect, useMemo, useState } from "react";
 import type { ContactFormFields, Person } from "./contacts/api";
 import { createContact, deleteContact, listContacts, listDirectoryPeople, updateContact } from "./contacts/api";
@@ -34,7 +35,7 @@ function matches(row: Row, query: string): boolean {
 }
 
 function openThread(threadId: string) {
-  void chrome.tabs.create({ url: `https://mail.google.com/mail/u/0/#all/${threadId}` });
+  void openThreadInGmail(threadId);
 }
 
 export default function Contacts({

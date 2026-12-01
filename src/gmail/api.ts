@@ -97,6 +97,22 @@ function base64UrlEncodeText(text: string): string {
   return base64UrlEncodeBytes(new TextEncoder().encode(text));
 }
 
+function base64UrlDecodeBytes(s: string): Uint8Array {
+  const b64 = s.replace(/-/g, "+").replace(/_/g, "/");
+  const bin = atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+// The whole message as RFC 822 source (headers, body and attachments), i.e. what
+// ends up in a .eml file. Used to hand a mail to Sorta.
+export async function getRawMessage(messageId: string): Promise<Uint8Array> {
+  const data = await gmailJson<{ raw?: string }>(`/messages/${encodeURIComponent(messageId)}?format=raw`, "메일 원문 읽기");
+  if (!data || !data.raw) throw new Error("메일 원문이 비어 있습니다.");
+  return base64UrlDecodeBytes(data.raw);
+}
+
 export async function mapWithConcurrency<T, R>(
   items: T[],
   limit: number,
