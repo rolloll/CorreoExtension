@@ -1518,8 +1518,10 @@ export interface IncomingMail {
   timeMs: number;
 }
 
-// Inbox messages received since `afterSec` whose To (and, if includeCc, Cc)
-// contains one of `addresses`. Gmail's search narrows the candidates; the
+// Mail received since `afterSec` whose To (and, if includeCc, Cc)
+// contains one of `addresses`. It does not have to be in the Inbox: a label
+// rule that archives ("skip the Inbox") must not silence the alert. Mail I sent
+// (SENT label) counts only while it sits in the Inbox, as a group copy does. Gmail's search narrows the candidates; the
 // real headers decide, so a partial match in a display name can't slip in.
 export async function listIncomingToAddresses(
   addresses: string[],
@@ -1531,7 +1533,7 @@ export async function listIncomingToAddresses(
   if (watch.length === 0) return [];
   const terms = watch.flatMap((a) => (includeCc ? [`to:${a}`, `cc:${a}`] : [`to:${a}`]));
   const params = new URLSearchParams({
-    q: `in:inbox after:${afterSec} {${terms.join(" ")}}`,
+    q: `after:${afterSec} -in:drafts {${terms.join(" ")}}`,
     maxResults: "50",
   });
   const list = await gmailJson<{ messages?: { id: string }[] }>(`/messages?${params.toString()}`, "새 메일 조회");
@@ -1541,6 +1543,8 @@ export async function listIncomingToAddresses(
     const q = new URLSearchParams({ format: "metadata" });
     for (const h of ["From", "To", "Cc", "Subject"]) q.append("metadataHeaders", h);
     const msg = await gmailJson<MessageMeta>(`/messages/${id}?${q.toString()}`, "메일 조회");
+    const labels = msg.labelIds ?? [];
+    if (!labels.includes("INBOX") && (labels.includes("SENT") || labels.includes("DRAFT"))) continue;
     const to = extractAddresses(headerValue(msg, "To") || "").map((a) => a.addr);
     const cc = includeCc ? extractAddresses(headerValue(msg, "Cc") || "").map((a) => a.addr) : [];
     const matched = watch.find((w) => to.includes(w) || cc.includes(w));

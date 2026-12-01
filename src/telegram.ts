@@ -1,6 +1,6 @@
 import { listIncomingToAddresses, type IncomingMail } from "./gmail/api";
 
-// Telegram alerts for new inbox mail addressed to chosen accounts. Runs in the
+// Telegram alerts for new mail (archived by a label rule or not) addressed to chosen accounts. Runs in the
 // background worker on the existing 1-minute alarm; only the subject (and
 // sender) leave Gmail, never the body.
 export interface TelegramConfig {

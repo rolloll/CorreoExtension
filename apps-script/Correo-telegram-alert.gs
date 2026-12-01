@@ -2,7 +2,7 @@
  * Correo 텔레그램 새 메일 알림 (Google Apps Script)
  *
  * 크롬/PC가 꺼져 있어도 Google 서버에서 1분마다 Gmail을 확인해 텔레그램으로 알려 줍니다.
- * 규칙은 Correo 확장과 같습니다: 받은편지함(in:inbox)에 새로 도착한 메일 중
+ * 규칙은 Correo 확장과 같습니다: 새로 도착한 메일(라벨 규칙으로 보관처리된 메일 포함) 중
  * 감시 주소가 받는 사람(To)에 있는 메일을 알립니다. (INCLUDE_CC=true 면 참조(Cc)도 포함)
  *
  * 설정은 코드에 쓰지 말고 [프로젝트 설정 → 스크립트 속성]에 넣으세요.
@@ -57,7 +57,8 @@ function run_() {
     terms.push('to:' + a);
     if (includeCc) terms.push('cc:' + a);
   });
-  var query = 'in:inbox after:' + after + ' {' + terms.join(' ') + '}';
+  // 라벨 규칙으로 받은편지함을 건너뛴(보관처리된) 메일도 알립니다. 보낸 메일은 받은편지함에 있을 때만 포함.
+  var query = 'after:' + after + ' -in:drafts (in:inbox OR -in:sent) {' + terms.join(' ') + '}';
 
   var mine = myAddresses_();
   var seen = {};
