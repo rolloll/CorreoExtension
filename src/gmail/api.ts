@@ -492,6 +492,27 @@ function headerValue(msg: MessageMeta, name: string): string | undefined {
   return msg.payload?.headers?.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value;
 }
 
+// ---- Sender / recipient accounts of a thread's latest mail (shown with copy buttons) ----
+
+export interface ThreadAddresses {
+  from: { addr: string; name: string | null }[];
+  // Set when the mail came through a group: the person who really wrote it.
+  originalFrom: { addr: string; name: string | null }[];
+  to: { addr: string; name: string | null }[];
+  cc: { addr: string; name: string | null }[];
+}
+
+export async function getThreadAddresses(threadId: string): Promise<ThreadAddresses | null> {
+  const params = new URLSearchParams({ format: "metadata" });
+  for (const h of ["From", "X-Original-From", "To", "Cc"]) params.append("metadataHeaders", h);
+  const thread = await gmailJson<ThreadGetResponse>(`/threads/${threadId}?${params.toString()}`, "메일 계정 조회");
+  const msgs = (thread.messages ?? []).filter((m) => !(m.labelIds ?? []).includes("DRAFT"));
+  const last = msgs[msgs.length - 1];
+  if (!last) return null;
+  const list = (name: string) => extractAddresses(headerValue(last, name) || "");
+  return { from: list("From"), originalFrom: list("X-Original-From"), to: list("To"), cc: list("Cc") };
+}
+
 // ---- "Which addresses are me" ----
 
 // Gmail treats every send-as alias as "me", and a Google Group address that

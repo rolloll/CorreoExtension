@@ -210,3 +210,63 @@
   font-family: var(--font-heading);
   font-size: 22px;
 }
+
+/* sender / recipient accounts of the opened row, each with a copy button */
+.hm-addrs {
+  padding: 0 12px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+}
+
+.hm-addr-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  align-items: center;
+}
+
+.hm-addr-label {
+  flex: none;
+  width: 4.6em;
+  color: var(--text-muted, #6b7280);
+}
+
+.hm-addr {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.hm-addr-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 220px;
+}
+
+.hm-addr-copy {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted, #6b7280);
+  cursor: pointer;
+}
+
+.hm-addr-copy:hover {
+  background: rgba(0, 0, 0, 0.08);
+  color: inherit;
+}
+
+.hm-addr-copy.done {
+  color: #2f8f4e;
+}

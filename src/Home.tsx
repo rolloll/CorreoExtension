@@ -1,9 +1,10 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { getThreadAddresses, type ThreadAddresses } from "./gmail/api";
 import type { ActivitySummary, ThreadFlag, ThreadTag } from "./types";
 import type { HomeFilter } from "./Shell";
 import { visibleFlags } from "./Shell";
 import { addThreadAsTask } from "./gmail/tasks";
-import { IconChevronDown } from "./icons";
+import { IconCheck, IconChevronDown, IconClipboard } from "./icons";
 import "./Home.css";
 
 function openThread(threadId: string) {
@@ -90,6 +91,66 @@ export default function Home({
 }) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [openRow, setOpenRow] = useState<string | null>(null);
+  // Sender / recipient accounts of the opened row's latest mail.
+  const [addrInfo, setAddrInfo] = useState<Record<string, ThreadAddresses | null | "error">>({});
+  const [copied, setCopied] = useState<string | null>(null);
+
+  useEffect(() => {
+    const id = openRow;
+    if (!id || id in addrInfo) return;
+    getThreadAddresses(id)
+      .then((info) => setAddrInfo((p) => ({ ...p, [id]: info })))
+      .catch(() => setAddrInfo((p) => ({ ...p, [id]: "error" })));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openRow]);
+
+  function copyText(text: string) {
+    const done = () => {
+      setCopied(text);
+      window.setTimeout(() => setCopied((c) => (c === text ? null : c)), 1500);
+    };
+    // The panel can sit in an iframe inside Gmail, where the async clipboard API may be refused.
+    navigator.clipboard.writeText(text).then(done, () => {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand("copy");
+        done();
+      } finally {
+        ta.remove();
+      }
+    });
+  }
+
+  function renderAddrs(label: string, list: { addr: string; name: string | null }[]) {
+    if (list.length === 0) return null;
+    return (
+      <div className="hm-addr-group">
+        <span className="hm-addr-label">{label}</span>
+        {list.map((a) => (
+          <span key={a.addr} className="hm-addr">
+            <span className="hm-addr-text" title={a.name ? `${a.name} <${a.addr}>` : a.addr}>
+              {a.name ? `${a.name.replace(/^['"]+|['"]+$/g, "")} ` : ""}
+              <b>{a.addr}</b>
+            </span>
+            <button
+              type="button"
+              className={`hm-addr-copy ${copied === a.addr ? "done" : ""}`}
+              onClick={() => copyText(a.addr)}
+              title={copied === a.addr ? "복사됨" : "주소 복사"}
+              aria-label={`${a.addr} 복사`}
+            >
+              {copied === a.addr ? <IconCheck size={13} /> : <IconClipboard size={13} />}
+            </button>
+          </span>
+        ))}
+      </div>
+    );
+  }
   const [resolvingId, setResolvingId] = useState<string | null>(null);
   const [taskDone, setTaskDone] = useState<Record<string, boolean>>({});
   const [taskBusy, setTaskBusy] = useState<string | null>(null);
@@ -268,6 +329,24 @@ export default function Home({
                             </span>
                           )}
                         </div>
+                        {openRow === it.threadId && (
+                          <div className="hm-addrs">
+                            {addrInfo[it.threadId] === undefined && <span className="text-muted">계정 불러오는 중…</span>}
+                            {addrInfo[it.threadId] === "error" && <span className="text-muted">계정을 불러오지 못했습니다.</span>}
+                            {(() => {
+                              const info = addrInfo[it.threadId];
+                              if (!info || info === "error") return null;
+                              return (
+                                <>
+                                  {renderAddrs("보낸 사람", info.from)}
+                                  {renderAddrs("원래 보낸 사람", info.originalFrom)}
+                                  {renderAddrs("받는 사람", info.to)}
+                                  {renderAddrs("참조", info.cc)}
+                                </>
+                              );
+                            })()}
+                          </div>
+                        )}
                         {openRow === it.threadId && (
                           <div className="hm-item-actions">
                             <button className="btn btn-primary" onClick={() => openThread(it.threadId)}>
