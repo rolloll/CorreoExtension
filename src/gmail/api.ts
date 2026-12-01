@@ -1518,6 +1518,16 @@ export interface IncomingMail {
   timeMs: number;
 }
 
+// A listed entry (blocked / always-alert sender) is a full address ("a@b.com") or a whole domain ("@b.com" or "b.com").
+export function isBlockedSender(fromAddrs: string[], blocked: string[]): boolean {
+  const rules = blocked.map((b) => b.trim().toLowerCase()).filter(Boolean);
+  return fromAddrs.some((raw) => {
+    const addr = raw.toLowerCase();
+    const domain = addr.slice(addr.indexOf("@") + 1);
+    return rules.some((r) => (r.includes("@") && !r.startsWith("@") ? r === addr : r.replace(/^@/, "") === domain));
+  });
+}
+
 // Mail received since `afterSec` whose To (and, if includeCc, Cc)
 // contains one of `addresses`. It does not have to be in the Inbox: a label
 // rule that archives ("skip the Inbox") must not silence the alert. Mail I sent
@@ -1528,10 +1538,16 @@ export async function listIncomingToAddresses(
   afterSec: number,
   includeCc: boolean,
   skipIds: Set<string>,
+  blockedSenders: string[] = [],
+  alwaysSenders: string[] = [],
 ): Promise<IncomingMail[]> {
   const watch = addresses.map((a) => a.trim().toLowerCase()).filter(Boolean);
-  if (watch.length === 0) return [];
-  const terms = watch.flatMap((a) => (includeCc ? [`to:${a}`, `cc:${a}`] : [`to:${a}`]));
+  const always = alwaysSenders.map((a) => a.trim().toLowerCase().replace(/^@/, "")).filter(Boolean);
+  if (watch.length === 0 && always.length === 0) return [];
+  const terms = [
+    ...watch.flatMap((a) => (includeCc ? [`to:${a}`, `cc:${a}`] : [`to:${a}`])),
+    ...always.map((a) => `from:${a}`),
+  ];
   const params = new URLSearchParams({
     q: `after:${afterSec} -in:drafts {${terms.join(" ")}}`,
     maxResults: "50",
@@ -1543,11 +1559,15 @@ export async function listIncomingToAddresses(
     const q = new URLSearchParams({ format: "metadata" });
     for (const h of ["From", "To", "Cc", "Subject"]) q.append("metadataHeaders", h);
     const msg = await gmailJson<MessageMeta>(`/messages/${id}?${q.toString()}`, "메일 조회");
+    // Never alert for a blocked sender, whoever the mail is addressed to.
+    const fromAddrs = extractAddresses(headerValue(msg, "From") || "").map((a) => a.addr);
+    if (isBlockedSender(fromAddrs, blockedSenders)) continue;
     const labels = msg.labelIds ?? [];
     if (!labels.includes("INBOX") && (labels.includes("SENT") || labels.includes("DRAFT"))) continue;
     const to = extractAddresses(headerValue(msg, "To") || "").map((a) => a.addr);
     const cc = includeCc ? extractAddresses(headerValue(msg, "Cc") || "").map((a) => a.addr) : [];
-    const matched = watch.find((w) => to.includes(w) || cc.includes(w));
+    // Mail from an always-alert sender counts whoever it was sent to (a block still wins, above).
+    const matched = watch.find((w) => to.includes(w) || cc.includes(w)) ?? (isBlockedSender(fromAddrs, alwaysSenders) ? "(항상 알림 보낸 사람)" : undefined);
     if (!matched) continue;
     out.push({
       id,

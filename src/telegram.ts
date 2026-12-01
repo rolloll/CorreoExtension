@@ -9,6 +9,10 @@ export interface TelegramConfig {
   chatId: string;
   addresses: string[];
   includeCc: boolean;
+  // Senders that never trigger an alert: full addresses, or "@domain.com" for a whole domain.
+  blockedSenders: string[];
+  // Senders that always trigger an alert, even when the mail is not addressed to a watched account.
+  alwaysSenders: string[];
 }
 
 interface TelegramState {
@@ -28,6 +32,8 @@ export const DEFAULT_TELEGRAM: TelegramConfig = {
   chatId: "",
   addresses: [],
   includeCc: false,
+  blockedSenders: [],
+  alwaysSenders: [],
 };
 
 export async function loadTelegramConfig(): Promise<TelegramConfig> {
@@ -101,7 +107,7 @@ export async function checkTelegram(): Promise<void> {
   inFlight = true;
   try {
     const cfg = await loadTelegramConfig();
-    if (!cfg.enabled || !cfg.botToken.trim() || !cfg.chatId.trim() || cfg.addresses.length === 0) return;
+    if (!cfg.enabled || !cfg.botToken.trim() || !cfg.chatId.trim() || (cfg.addresses.length === 0 && (cfg.alwaysSenders ?? []).length === 0)) return;
 
     const nowSec = Math.floor(Date.now() / 1000);
     const stored = (await chrome.storage.local.get(STATE_KEY))[STATE_KEY] as TelegramState | undefined;
@@ -111,7 +117,7 @@ export async function checkTelegram(): Promise<void> {
       return;
     }
     const afterSec = Math.max(stored.lastSec - 60, nowSec - MAX_LOOKBACK_SEC);
-    const mails = await listIncomingToAddresses(cfg.addresses, afterSec, cfg.includeCc, new Set(stored.notified));
+    const mails = await listIncomingToAddresses(cfg.addresses, afterSec, cfg.includeCc, new Set(stored.notified), cfg.blockedSenders ?? [], cfg.alwaysSenders ?? []);
 
     const notified = [...stored.notified];
     let advanced = true;
