@@ -1,6 +1,7 @@
 import { initComposeTracking, setTrackedSendHook } from "./compose";
 import { applyReadTags, refreshReadStates } from "./readtags";
 import type { ActivitySummary, LabelOut, ThreadFlag, ThreadTag } from "../types";
+import { DEFAULT_LABEL_CONFIG, LABEL_CONFIG_KEY } from "../labelConfig";
 
 const PROCESSED_ATTR = "data-correo-badged";
 const TO_ME_CLASS = "correo-to-me";
@@ -293,12 +294,16 @@ function openRowMenu(anchor: HTMLElement, threadId: string, subject: string, inf
   popup.appendChild(taskBtn);
 
   if (info.awaiting) {
-    popup.appendChild(
-      menuItem("종결 처리", () => {
-        closePopup();
-        void resolveThread(threadId);
-      }),
-    );
+    const resolveBtn = menuItem("종결 처리", () => {
+      closePopup();
+      void resolveThread(threadId);
+    });
+    // The target label is a user setting (설정 → 라벨 지정); show it on hover.
+    void chrome.storage.local.get(LABEL_CONFIG_KEY).then((r) => {
+      const name = (r[LABEL_CONFIG_KEY] as { resolved?: { name?: string } } | undefined)?.resolved?.name || DEFAULT_LABEL_CONFIG.resolved.name;
+      resolveBtn.title = `'${name}' 라벨이 붙습니다 (설정 → 라벨 지정에서 변경)`;
+    });
+    popup.appendChild(resolveBtn);
   }
 
   const infoLine = document.createElement("div");

@@ -1,3 +1,5 @@
+import { gmailThreadUrl } from "./gmailLinks";
+
 // How "Gmail에서 열기" shows a conversation: in a small popup window (default) or in a new tab.
 export type OpenMode = "popup" | "tab";
 
@@ -13,7 +15,7 @@ export async function saveOpenMode(mode: OpenMode): Promise<void> {
 }
 
 export async function openThreadInGmail(threadId: string): Promise<void> {
-  const url = `https://mail.google.com/mail/u/0/#all/${threadId}`;
+  const url = await gmailThreadUrl(threadId);
   const mode = await loadOpenMode().catch(() => "popup" as OpenMode);
   if (mode === "popup") {
     try {

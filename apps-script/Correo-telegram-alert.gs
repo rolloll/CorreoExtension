@@ -8,11 +8,15 @@
  * 설정은 코드에 쓰지 말고 [프로젝트 설정 → 스크립트 속성]에 넣으세요.
  *   BOT_TOKEN  : BotFather가 준 봇 토큰
  *   CHAT_ID    : 알림 받을 채팅 ID (모르면 findChatId() 실행 후 로그 확인)
- *   ADDRESSES  : 감시할 주소, 쉼표로 구분 (예: raphie@samyangcnc.com,marketing@samyangcnc.com)
+ *   ADDRESSES  : 감시할 주소, 쉼표로 구분 (예: me@example.com,sales@example.com)
  *   INCLUDE_CC : 참조도 알림받으려면 true (선택)
  *   BLOCKED_SENDERS : 받는 사람이 감시 주소여도 절대 알리지 않을 보낸 사람, 쉼표로 구분 (선택)
  *                     주소(a@b.com) 또는 도메인(@b.com). 항상 알림 목록보다 우선합니다.
  *   ALWAYS_SENDERS  : 받는 사람이 감시 주소가 아니어도 항상 알릴 보낸 사람, 쉼표로 구분 (선택)
+ *   REPLIES_TO_MINE : 내가 보낸 메일의 회신이면 받는 주소와 상관없이 알림. 기본 켬, 끄려면 false (선택)
+ *                     공용 계정(보내는 주소 별칭)으로 내가 보낸 메일의 회신도 포함합니다.
+ *                     '내가 보낸 메일' = 보낸 사람이 내 주소(별칭 포함)이고 List-Id가 없는 메일입니다.
+ *                     그룹을 거쳐 온 동료의 메일은 List-Id가 있어 내 메일로 보지 않습니다.
  *
  * 차단/항상 알림 목록은 Correo 확장의 [알람] 탭에서 바꾸면 자동으로 전달됩니다.
  * Correo가 Gmail 임시보관함에 '[Correo-alert-config]' 초안 한 통을 만들어 두고, 이 스크립트가
@@ -22,6 +26,7 @@
 var MAX_INDIVIDUAL = 10;     // 한 번에 개별 알림은 최대 10건, 나머지는 요약 1건
 var MAX_NOTIFIED = 200;      // 중복 방지용으로 기억할 메일 ID 수
 var MAX_LOOKBACK_SEC = 86400; // 오래 멈췄다 켜져도 최대 24시간 전까지만 확인
+var REPLY_TO_MINE = '(내가 보낸 메일의 회신)'; // 알림 사유 표시 (Correo 확장과 같은 문구)
 
 /** 1분마다 실행되는 함수 (트리거가 호출) */
 function checkNewMail() {
@@ -46,8 +51,9 @@ function run_() {
   var synced = syncedLists_(props);
   var blocked = list_(props.getProperty('BLOCKED_SENDERS')).concat(synced.blocked);
   var always = list_(props.getProperty('ALWAYS_SENDERS')).concat(synced.always).map(function (s) { return s.replace(/^@/, ''); });
+  var repliesToMine = repliesOn_(props, synced);
 
-  if (!token || !chatId || (addrs.length === 0 && always.length === 0)) {
+  if (!token || !chatId || (addrs.length === 0 && always.length === 0 && !repliesToMine)) {
     console.warn('설정이 비어 있습니다. BOT_TOKEN / CHAT_ID / ADDRESSES 스크립트 속성을 확인하세요.');
     return;
   }
@@ -69,7 +75,9 @@ function run_() {
   });
   always.forEach(function (a) { terms.push('from:' + a); });
   // 라벨 규칙으로 받은편지함을 건너뛴(보관처리된) 메일도 알립니다. 보낸 메일은 받은편지함에 있을 때만 포함.
-  var query = 'after:' + after + ' -in:drafts (in:inbox OR -in:sent) {' + terms.join(' ') + '}';
+  // 회신 알림을 켜면 감시 주소와 무관하게 새 메일을 모두 훑어 '내가 보낸 메일의 회신'인지 확인합니다.
+  var query = 'after:' + after + ' -in:drafts (in:inbox OR -in:sent)' +
+    (repliesToMine || terms.length === 0 ? '' : ' {' + terms.join(' ') + '}');
 
   var mine = myAddresses_();
   var seen = {};
@@ -77,7 +85,8 @@ function run_() {
 
   var found = [];
   GmailApp.search(query, 0, 50).forEach(function (thread) {
-    thread.getMessages().forEach(function (msg) {
+    var threadMsgs = thread.getMessages();
+    threadMsgs.forEach(function (msg) {
       var id = msg.getId();
       if (seen[id] || msg.isDraft() || msg.isInTrash()) return;
       if (msg.getDate().getTime() / 1000 < after) return;
@@ -91,6 +100,8 @@ function run_() {
         if (to.indexOf(addrs[i]) !== -1 || cc.indexOf(addrs[i]) !== -1) matched = addrs[i];
       }
       if (!matched && senderListed_(fromEmails, always)) matched = '(항상 알림 보낸 사람)';
+      // 내가 보낸 메일의 회신이면 받는 주소가 공용 계정이어도 알림
+      if (!matched && repliesToMine && isReplyToMine_(threadMsgs, msg, mine)) matched = REPLY_TO_MINE;
       if (matched) {
         found.push({
           id: id,
@@ -108,10 +119,11 @@ function run_() {
   var ok = true;
   try {
     found.slice(0, MAX_INDIVIDUAL).forEach(function (m) {
+      var isReply = m.matched === REPLY_TO_MINE;
       send_(token, chatId,
-        '📧 ' + m.subject.slice(0, 500) +
+        (isReply ? '↩ ' : '📧 ') + m.subject.slice(0, 500) +
         '\n보낸 사람: ' + m.from.slice(0, 200) +
-        '\n받는 주소: ' + m.matched);
+        '\n' + (isReply ? '내가 보낸 메일의 회신' : '받는 주소: ' + m.matched));
       notified.push(m.id);
     });
     if (found.length > MAX_INDIVIDUAL) {
@@ -152,7 +164,7 @@ function send_(token, chatId, text) {
 
 /** Correo가 만든 설정 초안에서 목록을 읽습니다. 초안이 없으면 마지막으로 읽은 값을 씁니다. */
 function syncedLists_(props) {
-  var out = { blocked: [], always: [] };
+  var out = { blocked: [], always: [], replies: undefined };
   try {
     var best = null;
     GmailApp.search('in:drafts subject:Correo-alert-config', 0, 5).forEach(function (thread) {
@@ -164,6 +176,7 @@ function syncedLists_(props) {
       var cfg = JSON.parse(best.getPlainBody());
       out.blocked = list_((cfg.blocked || []).join(','));
       out.always = list_((cfg.always || []).join(','));
+      if (typeof cfg.replies === 'boolean') out.replies = cfg.replies;
       props.setProperty('SYNCED_LISTS', JSON.stringify(out));
       return out;
     }
@@ -172,9 +185,44 @@ function syncedLists_(props) {
   }
   try {
     var saved = JSON.parse(props.getProperty('SYNCED_LISTS') || 'null');
-    if (saved) return { blocked: saved.blocked || [], always: saved.always || [] };
+    if (saved) return { blocked: saved.blocked || [], always: saved.always || [], replies: saved.replies };
   } catch (e) {}
   return out;
+}
+
+/** 회신 알림 사용 여부: Correo가 전달한 값이 있으면 그것을, 없으면 스크립트 속성(REPLIES_TO_MINE, 기본 켬)을 씁니다. */
+function repliesOn_(props, synced) {
+  if (typeof synced.replies === 'boolean') return synced.replies;
+  return (props.getProperty('REPLIES_TO_MINE') || '').trim().toLowerCase() !== 'false';
+}
+
+/**
+ * msg가 '내가 보낸 메일'에 대한 회신인가: 같은 대화에 더 이른 메일 중
+ * 보낸 사람이 내 주소(별칭 포함)이고 List-Id가 없는 메일이 있으면 그렇다고 봅니다.
+ * (그룹이 다시 배포한 동료의 메일은 보낸 사람이 내 별칭으로 보여도 List-Id가 있어 제외됩니다.)
+ */
+function isReplyToMine_(threadMsgs, msg, mine) {
+  var t = msg.getDate().getTime();
+  for (var i = 0; i < threadMsgs.length; i++) {
+    var m = threadMsgs[i];
+    if (m.getId() === msg.getId() || m.isDraft() || m.getDate().getTime() >= t) continue;
+    var from = extractEmails_(m.getFrom());
+    if (!from.some(function (e) { return mine[e]; })) continue;
+    if (hasListId_(m)) continue;
+    return true;
+  }
+  return false;
+}
+
+function hasListId_(m) {
+  try {
+    var v = m.getHeader('List-Id');
+    return !!(v && String(v).trim());
+  } catch (e) {
+    // getHeader를 쓸 수 없는 환경: 원본 헤더 블록에서 찾습니다.
+    var head = ((m.getRawContent() || '').split(/\r?\n\r?\n/)[0]) || '';
+    return /^List-Id:/im.test(head);
+  }
 }
 
 function list_(s) {

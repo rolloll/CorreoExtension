@@ -14,6 +14,7 @@ import {
 import type { Person } from "./contacts/api";
 import { listContacts, listDirectoryPeople } from "./contacts/api";
 import { IconChevronUp, IconChevronDown, IconMerge, IconTrash } from "./icons";
+import { stripOrderPrefix } from "./labelNames";
 import "./Labels.css";
 
 type Sub = "rule" | "tidy";
@@ -29,10 +30,6 @@ function personToOption(p: Person): AddressOption | null {
   const n = p.names?.[0];
   const name = n?.displayName || [n?.givenName, n?.familyName].filter(Boolean).join(" ") || email;
   return { name, email };
-}
-
-function stripOrderPrefix(segment: string): string {
-  return segment.replace(/^\d+_/, "");
 }
 
 interface OrderNode {
@@ -501,7 +498,7 @@ export default function Labels({
                 list="lb-label-paths"
                 value={ruleLabelPath}
                 onChange={(e) => setRuleLabelPath(e.target.value)}
-                placeholder="예: 거래처/한빛상사"
+                placeholder="예: 거래처/회사명"
               />
               <datalist id="lb-label-paths">
                 {labelPaths.map((p) => (

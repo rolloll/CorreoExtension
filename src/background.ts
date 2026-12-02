@@ -2,9 +2,12 @@ import { findSentThreadIds, markThreadResolved, addLabelToThread, listLabels, ge
 import { addThreadAsTask } from "./gmail/tasks";
 import { checkForUpdate, registerUpdateNotificationClick } from "./updateCheck";
 import { checkTelegram } from "./telegram";
+import { APP_CONFIG_KEY, loadAppConfig } from "./appConfig";
+import { isBackedUpKey, mirrorIfChanged, seedFromFolderOncePerSession } from "./settingsFolder";
 
 const UNREAD_BADGE_ALARM = "correo-unread-badge";
 const UPDATE_CHECK_ALARM = "correo-update-check";
+const SETTINGS_MIRROR_ALARM = "correo-settings-mirror";
 
 async function refreshUnreadBadge(): Promise<void> {
   try {
@@ -18,7 +21,16 @@ async function refreshUnreadBadge(): Promise<void> {
 }
 
 chrome.action.setBadgeBackgroundColor({ color: "#5980a6" });
-chrome.alarms.create(UNREAD_BADGE_ALARM, { periodInMinutes: 1 });
+// How often the background checks run is a user setting (설정 → 고급 설정);
+// creating an alarm with the same name replaces the old one.
+async function scheduleCheckAlarm(): Promise<void> {
+  const { checkIntervalMin } = await loadAppConfig();
+  chrome.alarms.create(UNREAD_BADGE_ALARM, { periodInMinutes: checkIntervalMin });
+}
+void scheduleCheckAlarm();
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes[APP_CONFIG_KEY]) void scheduleCheckAlarm();
+});
 // Checked far less often than the unread badge — this is just "is there a
 // newer GitHub release", not something that needs near-real-time polling.
 chrome.alarms.create(UPDATE_CHECK_ALARM, { periodInMinutes: 720 });
@@ -30,10 +42,20 @@ chrome.alarms.onAlarm.addListener((alarm) => {
     void labelMySentMail();
   }
   if (alarm.name === UPDATE_CHECK_ALARM) void checkForUpdate();
+  if (alarm.name === SETTINGS_MIRROR_ALARM) void mirrorIfChanged();
 });
 void refreshUnreadBadge();
 void checkForUpdate();
 registerUpdateNotificationClick();
+
+// Personal settings are mirrored to the settings folder (my-settings next to the
+// extension) shortly after they change; re-creating the alarm restarts the wait,
+// so a burst of edits is written once. At the start of a browser session, settings
+// this browser has no value for are filled in from that folder.
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && isBackedUpKey(changes)) chrome.alarms.create(SETTINGS_MIRROR_ALARM, { delayInMinutes: 0.5 });
+});
+void seedFromFolderOncePerSession();
 chrome.runtime.onInstalled.addListener((details) => {
   if (details.reason === "update") void checkForUpdate();
 });

@@ -1,13 +1,15 @@
 .dv-root { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .dv-head { padding: 14px 14px 10px; flex: none; }
 .dv-title { font-family: var(--font-heading); font-size: 24px; font-weight: 600; }
-.dv-picker { display: flex; align-items: center; gap: 6px; padding: 0 14px 6px; flex: none; }
+.dv-picker { display: flex; align-items: flex-end; gap: 6px; padding: 0 14px 6px; flex: none; }
+.dv-date-label { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; font-size: 11px; color: var(--color-neutral-700); }
+.dv-onboard { margin: 6px 14px 8px; padding: 10px 12px; border: 1px solid var(--color-accent); background: var(--color-accent-100); display: flex; flex-direction: column; gap: 6px; flex: none; }
+.dv-onboard-title { font-weight: 600; font-size: 13px; }
 .dv-date {
   font: inherit; font-size: 13px; padding: 5px 8px; flex: 1; min-width: 0;
   border: 1px solid var(--color-neutral-300, #c8ced6); background: #fff; color: inherit;
 }
-.dv-sep { color: var(--color-neutral-700); }
-.dv-presets { display: flex; gap: 6px; padding: 0 14px 10px; flex: none; flex-wrap: wrap; }
+.dv-sep { color: var(--color-neutral-700); padding-bottom: 6px; }
 .dv-preset {
   font: inherit; font-size: 11px; padding: 3px 8px; cursor: pointer; background: #fff;
   border: 1px solid var(--color-neutral-300, #c8ced6); color: var(--color-neutral-700);

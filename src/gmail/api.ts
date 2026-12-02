@@ -1,6 +1,10 @@
 import { buildRangeQuery, matchesAccount, matchesCounterpart } from "../rangeFilter";
 import { getAuthToken } from "./auth";
 import { loadAliasConfig, normalizeAddress } from "../aliases";
+import { loadLabelConfig, updateRoleLabel, type LabelRole } from "../labelConfig";
+import { findLabelByLogicalName } from "../labelNames";
+import { getGenericPrefixes, isGenericLocalPart, refreshGenericPrefixes } from "../genericConfig";
+import { loadAppConfig } from "../appConfig";
 import type {
   ActivitySummary,
   CachedActivity,
@@ -10,27 +14,7 @@ import type {
   ThreadTag,
 } from "../types";
 
-const RESOLVED_LABEL_NAME = "Correo/처리됨";
 const GMAIL_BASE = "https://gmail.googleapis.com/gmail/v1/users/me";
-
-// Labels' "라벨 정리" reordering prefixes each path segment with a number to
-// control sidebar order (e.g. "Correo/처리됨" becomes "Correo/01_처리됨"), so
-// matching a well-known label like RESOLVED_LABEL_NAME by its literal name
-// would silently create a duplicate the moment it gets reordered. Stripping
-// any leading "NN_" from each segment before comparing keeps the match
-// stable across that renaming.
-function stripLabelOrderPrefix(segment: string): string {
-  return segment.replace(/^\d+_/, "");
-}
-
-function normalizeLabelName(name: string): string {
-  return name.split("/").map(stripLabelOrderPrefix).join("/").toLowerCase();
-}
-
-function findLabelByLogicalName(labels: LabelOut[], logicalName: string): LabelOut | undefined {
-  const target = normalizeLabelName(logicalName);
-  return labels.find((l) => normalizeLabelName(l.name) === target);
-}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
@@ -149,16 +133,35 @@ export async function getUnreadCount(): Promise<number> {
   return data.resultSizeEstimate ?? 0;
 }
 
-async function findOrCreateLabel(name: string): Promise<string> {
-  const data = await gmailJson<{ labels?: LabelOut[] }>("/labels", "라벨 목록 조회");
-  const existing = findLabelByLogicalName(data.labels || [], name);
-  if (existing) return existing.id;
-  const created = await gmailJson<LabelOut>("/labels", "라벨 생성", {
+async function createLabel(name: string): Promise<LabelOut> {
+  return gmailJson<LabelOut>("/labels", "라벨 생성", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ name }),
   });
-  return created.id;
+}
+
+// The Gmail label behind one of the built-in actions (종결 처리, 참조 메일,
+// 내가 보낸 메일), as chosen in 설정 → 라벨 지정. The remembered label ID wins
+// (it survives renames and "라벨 정리" reordering); the configured name is the
+// fallback and, with create=true, what a missing label is created as.
+export async function resolveRoleLabel(
+  role: LabelRole,
+  opts: { create: boolean; labels?: LabelOut[] },
+): Promise<LabelOut | undefined> {
+  const cfg = await loadLabelConfig();
+  const entry = cfg[role];
+  if (entry.off) return undefined;
+  const labels =
+    opts.labels ?? ((await gmailJson<{ labels?: LabelOut[] }>("/labels", "라벨 목록 조회")).labels ?? []);
+  let found = entry.id ? labels.find((l) => l.id === entry.id) : undefined;
+  if (!found && entry.name) found = findLabelByLogicalName(labels, entry.name);
+  if (!found && opts.create && entry.name) found = await createLabel(entry.name);
+  // Keep the remembered ID and the display name current (e.g. after a rename).
+  if (found && (found.id !== entry.id || found.name !== entry.name)) {
+    await updateRoleLabel(role, { ...entry, id: found.id, name: found.name });
+  }
+  return found;
 }
 
 export async function ensureLabel(name: string): Promise<LabelOut> {
@@ -205,7 +208,7 @@ async function messageIdsByLabel(labelId: string): Promise<string[]> {
     );
     messageIds.push(...(data.messages || []).map((m) => m.id));
     pageToken = data.nextPageToken;
-  } while (pageToken && messageIds.length < 5000);
+  } while (pageToken); // no cap: mergeLabels deletes the source label afterwards
   return messageIds;
 }
 
@@ -363,14 +366,14 @@ export async function applySoloRecipientLabel(
   return messageIds.length;
 }
 
-const CC_ONLY_LABEL_NAME = "Correo/참조 메일";
 // Gmail search syntax: mail where I'm Cc'd but not a direct "To" recipient.
 const CC_ONLY_QUERY = "cc:me -to:me";
 
 export async function setUpCcOnlySeparation(archive: boolean): Promise<number> {
-  const labelId = await findOrCreateLabel(CC_ONLY_LABEL_NAME);
-  await createFilter(CC_ONLY_QUERY, labelId, archive);
-  return applyLabelToExisting(CC_ONLY_QUERY, labelId, archive);
+  const label = await resolveRoleLabel("ccOnly", { create: true });
+  if (!label) throw new Error("참조 메일 라벨이 지정되지 않았습니다. 설정 → 라벨 지정에서 라벨을 골라 주세요.");
+  await createFilter(CC_ONLY_QUERY, label.id, archive);
+  return applyLabelToExisting(CC_ONLY_QUERY, label.id, archive);
 }
 
 // ---- Import / forward ----
@@ -449,19 +452,9 @@ export async function forwardEml(
 
 // ---- Correspondent / reply-tracking sync ----
 
-const GENERIC_PREFIXES = [
-  "info", "sales", "support", "admin", "contact", "no-reply", "noreply",
-  "help", "team", "office", "service", "hr", "marketing", "billing",
-  "orders", "order", "notice", "notification", "notifications", "newsletter",
-  "webmaster", "postmaster", "enquiry", "enquiries", "inquiry", "inquiries",
-  "cs", "care", "general", "mail", "hello", "press", "media", "pr",
-];
-
+// The word list is edited in 설정 → 공용 주소 목록 (src/genericConfig.ts).
 function isGenericAddress(addr: string): boolean {
-  const local = (addr.split("@")[0] || "").toLowerCase();
-  return GENERIC_PREFIXES.some(
-    (p) => local === p || local.startsWith(`${p}.`) || local.startsWith(`${p}-`) || local.startsWith(`${p}_`),
-  );
+  return isGenericLocalPart(addr, getGenericPrefixes());
 }
 
 function extractAddresses(raw: string): { addr: string; name: string | null }[] {
@@ -643,18 +636,18 @@ export async function addLabelToThread(threadId: string, labelId: string): Promi
 }
 
 export async function markThreadResolved(threadId: string): Promise<void> {
-  const labelId = await findOrCreateLabel(RESOLVED_LABEL_NAME);
+  const label = await resolveRoleLabel("resolved", { create: true });
+  if (!label) throw new Error("종결 처리 라벨이 지정되지 않았습니다. 설정 → 라벨 지정에서 라벨을 골라 주세요.");
   await gmailJson(`/threads/${threadId}/modify`, "종결 처리", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ addLabelIds: [labelId] }),
+    body: JSON.stringify({ addLabelIds: [label.id] }),
   });
   await removeThreadFromCache(threadId);
 }
 
 export async function unmarkThreadResolved(threadId: string): Promise<void> {
-  const data = await gmailJson<{ labels?: LabelOut[] }>("/labels", "라벨 목록 조회");
-  const label = findLabelByLogicalName(data.labels || [], RESOLVED_LABEL_NAME);
+  const label = await resolveRoleLabel("resolved", { create: false });
   if (!label) return;
   await gmailJson(`/threads/${threadId}/modify`, "종결 해제", {
     method: "POST",
@@ -680,9 +673,11 @@ async function saveDigestStore(store: DigestStore): Promise<void> {
 
 export async function syncActivity(days: number): Promise<ActivitySummary> {
   const { primary: myEmail, all: myAddrs, sendFrom } = await loadMyAddresses();
+  await refreshGenericPrefixes();
+  const { syncThreadCap } = await loadAppConfig();
 
   const labelData = await gmailJson<{ labels?: LabelOut[] }>("/labels", "라벨 목록 조회");
-  const resolvedLabelId = findLabelByLogicalName(labelData.labels || [], RESOLVED_LABEL_NAME)?.id;
+  const resolvedLabelId = (await resolveRoleLabel("resolved", { create: false, labels: labelData.labels || [] }))?.id;
 
   const listed: { id: string; historyId?: string }[] = [];
   let pageToken: string | undefined;
@@ -695,7 +690,7 @@ export async function syncActivity(days: number): Promise<ActivitySummary> {
     );
     listed.push(...(data.threads || []));
     pageToken = data.nextPageToken;
-  } while (pageToken && listed.length < 2000);
+  } while (pageToken && listed.length < syncThreadCap);
 
   // Incremental: a thread's historyId changes whenever anything in it does,
   // so only new/changed threads are fetched (10 quota units each); the rest
@@ -959,7 +954,6 @@ export interface DayMessage {
   mine: boolean;
 }
 
-const RANGE_MESSAGE_CAP = 1000;
 
 export interface RangeStats {
   total: number;
@@ -1206,6 +1200,7 @@ export async function listMessagesInRange(
   const myAddrsPromise = loadMyAddresses();
   myAddrsPromise.catch(() => {});
 
+  const rangeCap = (await loadAppConfig()).rangeMessageCap;
   let ids: string[] = [];
   let pageToken: string | undefined;
   do {
@@ -1221,10 +1216,10 @@ export async function listMessagesInRange(
     );
     ids.push(...(data.messages || []).map((x) => x.id));
     pageToken = data.nextPageToken;
-  } while (pageToken && ids.length < RANGE_MESSAGE_CAP);
+  } while (pageToken && ids.length < rangeCap);
   const { all: myAddrs, sendFrom } = await myAddrsPromise;
-  const truncated = ids.length >= RANGE_MESSAGE_CAP && !!pageToken;
-  ids = ids.slice(0, RANGE_MESSAGE_CAP);
+  const truncated = ids.length >= rangeCap && !!pageToken;
+  ids = ids.slice(0, rangeCap);
 
   const cache = await loadRangeCache();
   let fetched = 0;
@@ -1457,11 +1452,12 @@ export async function getThreadTranscript(threadId: string): Promise<{ lastMessa
 // Sent folder can't tell my mail from a colleague's or a vendor's. This puts
 // a label of my choice on the conversations I really sent (no List-Id).
 //
-// The label's name is never baked into the code (it gets renamed): public/
-// sent-label.txt names it once, the Gmail label ID is then remembered and
-// survives renames. A missing label is never created.
+// The label is chosen in 설정 → 라벨 지정 (nothing is baked into the code); the
+// Gmail label ID is remembered and survives renames. A missing label is never
+// created here, and the feature can be turned off. Builds before the setting
+// existed remembered the label's ID: that ID is carried over once by
+// loadLabelConfig.
 
-const SENT_LABEL_ID_KEY = "correo_sent_label_id";
 const SENT_LABEL_JOB_KEY = "correo_label_job";
 const SENT_LABEL_MIN_GAP_MS = 4 * 60_000;
 const SENT_LABEL_FIRST_DAYS = 45; // first run after (re)loading: catch up
@@ -1475,15 +1471,10 @@ let sentLabelFirst = true;
 const sentLabelDone = new Set<string>(); // threads already labelled
 const sentLabelSkip = new Set<string>(); // messages that need no label
 
-async function resolveSentLabelId(): Promise<string> {
-  const labels = (await gmailJson<{ labels?: LabelOut[] }>("/labels", "라벨 목록 조회")).labels ?? [];
-  const stored = (await chrome.storage.local.get(SENT_LABEL_ID_KEY))[SENT_LABEL_ID_KEY] as string | undefined;
-  if (stored && labels.some((l) => l.id === stored)) return stored;
-  const name = (await (await fetch(chrome.runtime.getURL("sent-label.txt"))).text()).trim();
-  const found = name ? labels.find((l) => l.name === name) : undefined;
-  if (!found) throw new Error(`라벨 '${name}' 이(가) 없어 건너뜀 (새로 만들지 않음)`);
-  await chrome.storage.local.set({ [SENT_LABEL_ID_KEY]: found.id });
-  return found.id;
+// null = not configured, turned off, or the label no longer exists in Gmail:
+// nothing to do, and not an error (설정 → 라벨 지정 shows a warning in that case).
+async function resolveSentLabelId(): Promise<string | null> {
+  return (await resolveRoleLabel("sent", { create: false }))?.id ?? null;
 }
 
 // Puts the label on conversations I sent myself. Runs from the minute alarm,
@@ -1499,6 +1490,7 @@ export async function labelMySentMail(): Promise<void> {
   try {
     const info = await loadAddressInfo();
     const labelId = await resolveSentLabelId();
+    if (!labelId) return;
     const days = sentLabelFirst ? SENT_LABEL_FIRST_DAYS : SENT_LABEL_DAYS;
     const todo = new Map<string, true>();
     for (const addr of new Set(info.sendAs)) {
@@ -1562,8 +1554,8 @@ export interface IncomingMail {
 
 const ALERT_CONFIG_SUBJECT = "[Correo-alert-config] 알림 설정 (수정·삭제하지 마세요)";
 
-export async function saveAlertListsDraft(blocked: string[], always: string[]): Promise<void> {
-  const body = JSON.stringify({ v: 1, blocked, always, savedAt: Date.now() });
+export async function saveAlertListsDraft(blocked: string[], always: string[], replies = true): Promise<void> {
+  const body = JSON.stringify({ v: 1, blocked, always, replies, savedAt: Date.now() });
   const raw = base64UrlEncodeText(
     [
       `Subject: ${encodeMimeWord(ALERT_CONFIG_SUBJECT)}`,
@@ -1600,6 +1592,87 @@ export function isBlockedSender(fromAddrs: string[], blocked: string[]): boolean
     const domain = addr.slice(addr.indexOf("@") + 1);
     return rules.some((r) => (r.includes("@") && !r.startsWith("@") ? r === addr : r.replace(/^@/, "") === domain));
   });
+}
+
+// Shown as the reason for an alert that came from "reply to my mail" (not from a watched address).
+export const REPLY_TO_MINE = "(내가 보낸 메일의 회신)";
+
+// New mail that is a REPLY to mail I wrote, whoever it is addressed to. A reply to a
+// mail I sent from a shared account (a send-as alias such as a team address) is
+// addressed to that shared account, so a watch list of "my" addresses never sees it.
+//
+// "Mail I wrote" = the SENT label + From one of my send-from addresses + NO List-Id.
+// The List-Id test is what tells my own mail from a colleague's: a group copy of
+// a colleague's mail also carries my alias in From (and the SENT label), but it
+// always has the group's List-Id. Nothing is alerted for mail from me, or from a
+// blocked sender.
+//
+// Each new message costs one thread lookup, so at most maxChecks are examined per
+// call; `incomplete` says some were left for the next call, and `examined` lists
+// the ids that were looked at (so the caller does not look at them again).
+export async function listRepliesToMyMail(
+  afterSec: number,
+  skipIds: Set<string>,
+  blockedSenders: string[] = [],
+  maxChecks = 30,
+): Promise<{ mails: IncomingMail[]; examined: string[]; incomplete: boolean }> {
+  const { sendFrom } = await loadMyAddresses();
+  const params = new URLSearchParams({
+    q: `after:${afterSec} -in:drafts (in:inbox OR -in:sent)`,
+    maxResults: "50",
+  });
+  const list = await gmailJson<{ messages?: { id: string; threadId: string }[] }>(`/messages?${params.toString()}`, "새 메일 조회");
+  type ThreadMsg = MessageMeta & { id?: string };
+  const threads = new Map<string, Promise<ThreadMsg[]>>();
+  const fetchThread = (threadId: string) => {
+    let p = threads.get(threadId);
+    if (!p) {
+      const q = new URLSearchParams({ format: "metadata", fields: "id,messages(id,labelIds,internalDate,payload/headers)" });
+      for (const h of ["From", "Subject", "List-Id"]) q.append("metadataHeaders", h);
+      p = gmailJson<{ messages?: ThreadMsg[] }>(`/threads/${threadId}?${q.toString()}`, "스레드 조회").then((t) => t.messages ?? []);
+      threads.set(threadId, p);
+    }
+    return p;
+  };
+  const when = (m: ThreadMsg) => (m.internalDate ? parseInt(m.internalDate, 10) : 0);
+  const fromOf = (m: ThreadMsg) => extractAddresses(headerValue(m, "From") || "").map((a) => a.addr);
+
+  const mails: IncomingMail[] = [];
+  const examined: string[] = [];
+  let incomplete = false;
+  for (const { id, threadId } of list.messages ?? []) {
+    if (skipIds.has(id)) continue;
+    if (examined.length >= maxChecks) {
+      incomplete = true;
+      break;
+    }
+    examined.push(id);
+    const msgs = await fetchThread(threadId);
+    const msg = msgs.find((m) => m.id === id);
+    if (!msg) continue;
+    const from = fromOf(msg);
+    if (from.some((a) => sendFrom.has(a))) continue; // my own mail
+    if (isBlockedSender(from, blockedSenders)) continue;
+    const labels = msg.labelIds ?? [];
+    if (!labels.includes("INBOX") && (labels.includes("SENT") || labels.includes("DRAFT"))) continue;
+    const mineEarlier = msgs.some(
+      (m) =>
+        m.id !== id &&
+        when(m) < when(msg) &&
+        (m.labelIds ?? []).includes("SENT") &&
+        !headerValue(m, "List-Id") &&
+        fromOf(m).some((a) => sendFrom.has(a)),
+    );
+    if (!mineEarlier) continue;
+    mails.push({
+      id,
+      subject: headerValue(msg, "Subject") || "(제목 없음)",
+      from: headerValue(msg, "From") || "",
+      matched: REPLY_TO_MINE,
+      timeMs: when(msg),
+    });
+  }
+  return { mails: mails.sort((a, b) => a.timeMs - b.timeMs), examined, incomplete };
 }
 
 // Mail received since `afterSec` whose To (and, if includeCc, Cc)

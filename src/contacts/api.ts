@@ -79,7 +79,7 @@ export async function listContacts(): Promise<Person[]> {
   return people;
 }
 
-// Google Workspace's shared org directory (e.g. every @samyangcnc.com
+// Google Workspace's shared org directory (e.g. every @example.com
 // address), as opposed to the user's own personal contacts. Only available
 // on Workspace accounts, and read-only — these aren't something Correo can
 // edit, they're managed by the org / synced from the admin's directory.

@@ -33,3 +33,6 @@ tracker/.api-token
 # Local-only Cloudflare config and state
 tracker/wrangler.local.toml
 tracker/.wrangler/
+
+# Personal settings exports (may hold work-specific text, keys, tokens)
+my-settings/

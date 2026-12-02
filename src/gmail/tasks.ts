@@ -1,4 +1,5 @@
 import { getAuthToken } from "./auth";
+import { THREAD_LINK, gmailThreadUrl } from "../gmailLinks";
 
 const TASKS_BASE = "https://tasks.googleapis.com/tasks/v1";
 
@@ -37,12 +38,11 @@ async function getDefaultTaskListId(): Promise<string> {
   return first.id;
 }
 
-const THREAD_LINK = /mail\.google\.com\/mail\/u\/\d+\/#all\/([0-9a-zA-Z]+)/;
 
 // Returns the id of the task it created.
 export async function addThreadAsTask(threadId: string, title: string): Promise<string> {
   const taskListId = await getDefaultTaskListId();
-  const link = `https://mail.google.com/mail/u/0/#all/${threadId}`;
+  const link = await gmailThreadUrl(threadId);
   const task = await tasksJson<{ id: string }>(`/lists/${taskListId}/tasks`, "할 일 추가", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

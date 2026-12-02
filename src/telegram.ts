@@ -1,4 +1,4 @@
-import { listIncomingToAddresses, type IncomingMail } from "./gmail/api";
+import { REPLY_TO_MINE, listIncomingToAddresses, listRepliesToMyMail, type IncomingMail } from "./gmail/api";
 
 // Telegram alerts for new mail (archived by a label rule or not) addressed to chosen accounts. Runs in the
 // background worker on the existing 1-minute alarm; only the subject (and
@@ -13,16 +13,22 @@ export interface TelegramConfig {
   blockedSenders: string[];
   // Senders that always trigger an alert, even when the mail is not addressed to a watched account.
   alwaysSenders: string[];
+  // A reply to mail I sent triggers an alert whatever address it was sent to (e.g. the shared
+  // account I sent from). Missing = on.
+  repliesToMine: boolean;
 }
 
 interface TelegramState {
   lastSec: number;
   notified: string[];
+  // Ids already looked at for "reply to my mail" that were not alerts, so they are not looked at again.
+  checked?: string[];
 }
 
 const CONFIG_KEY = "correo_telegram";
 const STATE_KEY = "correo_telegram_state";
 const NOTIFIED_CAP = 300;
+const CHECKED_CAP = 500;
 const MAX_LOOKBACK_SEC = 24 * 3600;
 const MAX_INDIVIDUAL = 10;
 
@@ -34,6 +40,7 @@ export const DEFAULT_TELEGRAM: TelegramConfig = {
   includeCc: false,
   blockedSenders: [],
   alwaysSenders: [],
+  repliesToMine: true,
 };
 
 export async function loadTelegramConfig(): Promise<TelegramConfig> {
@@ -97,7 +104,8 @@ export async function getBotInfo(botToken: string): Promise<BotInfo> {
 }
 
 function formatMail(m: IncomingMail): string {
-  return `📧 ${m.subject.slice(0, 500)}\n보낸 사람: ${m.from.slice(0, 200)}\n받는 주소: ${m.matched}`;
+  const reply = m.matched === REPLY_TO_MINE;
+  return `${reply ? "↩" : "📧"} ${m.subject.slice(0, 500)}\n보낸 사람: ${m.from.slice(0, 200)}\n${reply ? "내가 보낸 메일의 회신" : `받는 주소: ${m.matched}`}`;
 }
 
 let inFlight = false;
@@ -107,7 +115,8 @@ export async function checkTelegram(): Promise<void> {
   inFlight = true;
   try {
     const cfg = await loadTelegramConfig();
-    if (!cfg.enabled || !cfg.botToken.trim() || !cfg.chatId.trim() || (cfg.addresses.length === 0 && (cfg.alwaysSenders ?? []).length === 0)) return;
+    const replies = cfg.repliesToMine !== false;
+    if (!cfg.enabled || !cfg.botToken.trim() || !cfg.chatId.trim() || (cfg.addresses.length === 0 && (cfg.alwaysSenders ?? []).length === 0 && !replies)) return;
 
     const nowSec = Math.floor(Date.now() / 1000);
     const stored = (await chrome.storage.local.get(STATE_KEY))[STATE_KEY] as TelegramState | undefined;
@@ -117,7 +126,19 @@ export async function checkTelegram(): Promise<void> {
       return;
     }
     const afterSec = Math.max(stored.lastSec - 60, nowSec - MAX_LOOKBACK_SEC);
-    const mails = await listIncomingToAddresses(cfg.addresses, afterSec, cfg.includeCc, new Set(stored.notified), cfg.blockedSenders ?? [], cfg.alwaysSenders ?? []);
+    const watched = await listIncomingToAddresses(cfg.addresses, afterSec, cfg.includeCc, new Set(stored.notified), cfg.blockedSenders ?? [], cfg.alwaysSenders ?? []);
+
+    // Replies to mail I sent, addressed to anyone (looked at only for mail the watch rules did not already catch).
+    let mails = watched;
+    let examined: string[] = [];
+    let incomplete = false;
+    if (replies) {
+      const skip = new Set([...stored.notified, ...(stored.checked ?? []), ...watched.map((m) => m.id)]);
+      const r = await listRepliesToMyMail(afterSec, skip, cfg.blockedSenders ?? []);
+      examined = r.examined;
+      incomplete = r.incomplete;
+      mails = [...watched, ...r.mails].sort((a, b) => a.timeMs - b.timeMs);
+    }
 
     const notified = [...stored.notified];
     let advanced = true;
@@ -137,8 +158,10 @@ export async function checkTelegram(): Promise<void> {
     }
     await chrome.storage.local.set({
       [STATE_KEY]: {
-        lastSec: advanced ? nowSec : stored.lastSec,
+        // Not advanced while some new mail is still waiting to be looked at (incomplete).
+        lastSec: advanced && !incomplete ? nowSec : stored.lastSec,
         notified: notified.slice(-NOTIFIED_CAP),
+        checked: [...(stored.checked ?? []), ...examined].slice(-CHECKED_CAP),
       } satisfies TelegramState,
     });
   } catch {

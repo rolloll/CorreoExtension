@@ -5,6 +5,7 @@ import type { HomeFilter } from "./Shell";
 import { visibleFlags } from "./Shell";
 import { addThreadAsTask, loadTaskedThreads, removeTask } from "./gmail/tasks";
 import { openThreadInGmail } from "./openMode";
+import { DEFAULT_APP_CONFIG, loadAppConfig } from "./appConfig";
 import { IconCheck, IconChevronDown, IconClipboard } from "./icons";
 import "./Home.css";
 
@@ -95,6 +96,12 @@ export default function Home({
   // Sender / recipient accounts of the opened row's latest mail.
   const [addrInfo, setAddrInfo] = useState<Record<string, ThreadAddresses | null | "error">>({});
   const [copied, setCopied] = useState<string | null>(null);
+
+  // Where the age buckets split (설정 → 고급 설정).
+  const [earlyDays, setEarlyDays] = useState(DEFAULT_APP_CONFIG.replyEarlyDays);
+  useEffect(() => {
+    loadAppConfig().then((c) => setEarlyDays(c.replyEarlyDays)).catch(() => {});
+  }, []);
 
   useEffect(() => {
     const id = openRow;
@@ -214,8 +221,8 @@ export default function Home({
       ? [{ key: "d0", title: "오늘", items }]
       : [
           { key: "d0", title: "오늘", items: items.filter((it) => it.days === 0) },
-          { key: "d1", title: "1–3일", items: items.filter((it) => it.days >= 1 && it.days <= 3) },
-          { key: "d4", title: "4일 이상", items: items.filter((it) => it.days >= 4) },
+          { key: "d1", title: `1–${earlyDays}일`, items: items.filter((it) => it.days >= 1 && it.days <= earlyDays) },
+          { key: "d4", title: `${earlyDays + 1}일 이상`, items: items.filter((it) => it.days > earlyDays) },
         ].filter((b) => b.items.length > 0);
 
   const excl = [hideCc && "참조", hideGen && "공용 주소"].filter(Boolean) as string[];

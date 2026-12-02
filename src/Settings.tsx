@@ -1,5 +1,9 @@
 import { useEffect, useState } from "react";
 import { loadAddressInfo, setUpCcOnlySeparation, type AddressInfo } from "./gmail/api";
+import LabelRoleSettings from "./LabelRoleSettings";
+import GenericAddressSettings from "./GenericAddressSettings";
+import AdvancedSettings from "./AdvancedSettings";
+import { loadLabelConfig } from "./labelConfig";
 import { isValidAddress, loadAliasConfig, normalizeAddress, saveAliasConfig, type AliasConfig } from "./aliases";
 import BackupSettings from "./BackupSettings";
 import OpenModeSettings from "./OpenModeSettings";
@@ -43,6 +47,15 @@ export default function Settings({
   const [ccSplit, setCcSplit] = useState(false);
   const [ccSplitBusy, setCcSplitBusy] = useState(false);
   const [ccSplitMsg, setCcSplitMsg] = useState<string | null>(null);
+  // Name of the label the cc-only filter files mail under (set in 라벨 지정).
+  const [ccLabelName, setCcLabelName] = useState("");
+  // Text being typed in the custom sync-period box (null = show the current value).
+  const [daysDraft, setDaysDraft] = useState<string | null>(null);
+  function commitDays() {
+    const n = Math.round(Number(daysDraft));
+    setDaysDraft(null);
+    if (Number.isFinite(n) && n >= 1) setDays(Math.min(3650, n));
+  }
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [updateChecking, setUpdateChecking] = useState(false);
   const [updateMsg, setUpdateMsg] = useState<string | null>(null);
@@ -54,6 +67,7 @@ export default function Settings({
   const [aliasMsg, setAliasMsg] = useState<string | null>(null);
 
   useEffect(() => {
+    loadLabelConfig().then((c) => setCcLabelName(c.ccOnly.name)).catch(() => {});
     loadAliasConfig().then(setAliasCfg);
     loadAddressInfo().then(setAddrInfo).catch((e) => setAddrErr(String(e)));
   }, []);
@@ -145,7 +159,9 @@ export default function Settings({
     setCcSplitMsg(null);
     try {
       const count = await setUpCcOnlySeparation(true);
-      setCcSplitMsg(`"Correo/참조 메일" 필터를 만들고 기존 메일 ${count}건에 적용했습니다.`);
+      const name = (await loadLabelConfig()).ccOnly.name;
+      setCcLabelName(name);
+      setCcSplitMsg(`"${name}" 필터를 만들고 기존 메일 ${count}건에 적용했습니다.`);
     } catch (e) {
       setCcSplitMsg(String(e));
     } finally {
@@ -193,6 +209,22 @@ export default function Settings({
             </label>
           ))}
         </div>
+        <div style={{ marginTop: 6, display: "flex", gap: 6, alignItems: "center" }}>
+          <span className="text-muted" style={{ fontSize: 12 }}>직접 입력</span>
+          <input
+            className="input"
+            style={{ width: 90 }}
+            type="number"
+            min={1}
+            max={3650}
+            value={daysDraft ?? String(days)}
+            onChange={(e) => setDaysDraft(e.target.value)}
+            onBlur={commitDays}
+            onKeyDown={(e) => e.key === "Enter" && commitDays()}
+            aria-label="동기화 기간 직접 입력"
+          />
+          <span className="text-muted" style={{ fontSize: 12 }}>일 (1~3650)</span>
+        </div>
       </div>
 
       <div className="st-toggles">
@@ -215,7 +247,7 @@ export default function Settings({
         <div className="st-toggle-row">
           <div className="st-toggle-text">
             <div className="st-toggle-label">공용 주소 제외</div>
-            <div className="st-toggle-hint">noreply·news 같은 대표 주소를 뺍니다</div>
+            <div className="st-toggle-hint">아래 '공용 주소 목록'에 해당하는 대표 주소(info@, noreply@ 등)를 뺍니다</div>
           </div>
           <div className="seg">
             <label className="seg-opt">
@@ -231,7 +263,7 @@ export default function Settings({
         <div className="st-toggle-row">
           <div className="st-toggle-text">
             <div className="st-toggle-label">참조 메일 자동 분류</div>
-            <div className="st-toggle-hint">참조로만 받은 메일 → Correo/참조 메일{ccSplit && " (끄기는 필터를 직접 지워야 해요)"}</div>
+            <div className="st-toggle-hint">참조로만 받은 메일 → {ccLabelName || "지정한 참조 메일 라벨"}{ccSplit && " (끄기는 필터를 직접 지워야 해요)"}</div>
           </div>
           <div className="seg">
             <label className="seg-opt">
@@ -246,6 +278,10 @@ export default function Settings({
         </div>
         {ccSplitMsg && <p className="st-cc-msg">{ccSplitMsg}</p>}
       </div>
+
+      <LabelRoleSettings />
+
+      <GenericAddressSettings />
 
       <div className="st-block">
         <div className="st-block-title">내 주소 (별칭)</div>
@@ -286,7 +322,7 @@ export default function Settings({
           <input
             className="input"
             style={{ flex: 1, minWidth: 0 }}
-            placeholder="추가할 주소 (예: ila@samyangcnc.com)"
+            placeholder="추가할 주소 (예: alias@example.com)"
             value={newAlias}
             onChange={(e) => {
               setNewAlias(e.target.value);
@@ -370,6 +406,8 @@ export default function Settings({
       </div>
 
       <OpenModeSettings />
+      <AdvancedSettings />
+
       <BackupSettings />
 
       <button className="btn btn-secondary st-eml-btn" onClick={openEmlViewer}>

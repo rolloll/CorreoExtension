@@ -31,10 +31,10 @@ export default function TelegramSettings() {
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const syncTimer = useRef<number | undefined>(undefined);
 
-  async function syncLists(blocked: string[], always: string[]) {
+  async function syncLists(blocked: string[], always: string[], replies: boolean) {
     setSyncMsg("구글 스크립트에 전달 중…");
     try {
-      await saveAlertListsDraft(blocked, always);
+      await saveAlertListsDraft(blocked, always, replies);
       setSyncMsg(`구글 스크립트에 전달했습니다 (${new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" })}). 스크립트가 1분 안에 반영합니다.`);
     } catch (e) {
       setSyncMsg(`구글 스크립트에 전달하지 못했습니다: ${e instanceof Error ? e.message : e}`);
@@ -55,10 +55,10 @@ export default function TelegramSettings() {
     setCfg(next);
     setMsg(null);
     if (loaded) void saveTelegramConfig({ ...next, botToken: next.botToken.trim(), chatId: next.chatId.trim() });
-    // The script alarm gets the sender lists automatically a moment after they change.
-    if (loaded && ("blockedSenders" in patch || "alwaysSenders" in patch)) {
+    // The script alarm gets the sender lists (and the replies switch) automatically a moment after they change.
+    if (loaded && ("blockedSenders" in patch || "alwaysSenders" in patch || "repliesToMine" in patch)) {
       window.clearTimeout(syncTimer.current);
-      syncTimer.current = window.setTimeout(() => void syncLists(next.blockedSenders, next.alwaysSenders), 1200);
+      syncTimer.current = window.setTimeout(() => void syncLists(next.blockedSenders, next.alwaysSenders, next.repliesToMine !== false), 1200);
     }
   }
 
@@ -219,6 +219,10 @@ export default function TelegramSettings() {
             <input type="checkbox" checked={cfg.includeCc} onChange={(e) => update({ includeCc: e.target.checked })} />
             참조(Cc)로 받은 메일도 알림
           </label>
+          <label className="checkline" title="공용 계정(보내는 주소 별칭)으로 내가 보낸 메일에 대한 회신도 포함합니다. 그룹으로 온 동료의 메일은 내가 보낸 메일로 보지 않습니다.">
+            <input type="checkbox" checked={cfg.repliesToMine !== false} onChange={(e) => update({ repliesToMine: e.target.checked })} />
+            내가 보낸 메일의 회신은 받는 주소와 상관없이 알림 (공용 계정으로 보낸 메일의 회신 포함)
+          </label>
           <div className="sg-actions">
             <button type="button" className="btn btn-secondary" disabled={!ready} onClick={test}>
               테스트 전송
@@ -277,9 +281,13 @@ export default function TelegramSettings() {
             placeholder="주소 입력 후 Enter"
             normalize={(s) => s.toLowerCase()}
           />
-          <label className="checkline" style={{ margin: "8px 0" }}>
+          <label className="checkline" style={{ margin: "8px 0 2px" }}>
             <input type="checkbox" checked={cfg.includeCc} onChange={(e) => update({ includeCc: e.target.checked })} />
             참조(Cc)로 받은 메일도 알림
+          </label>
+          <label className="checkline" style={{ margin: "2px 0 8px" }} title="공용 계정(보내는 주소 별칭)으로 내가 보낸 메일에 대한 회신도 포함합니다. 그룹으로 온 동료의 메일은 내가 보낸 메일로 보지 않습니다.">
+            <input type="checkbox" checked={cfg.repliesToMine !== false} onChange={(e) => update({ repliesToMine: e.target.checked })} />
+            내가 보낸 메일의 회신은 받는 주소와 상관없이 알림 (공용 계정으로 보낸 메일의 회신 포함)
           </label>
           <button className="btn btn-secondary" disabled={!ready} onClick={test}>
             테스트 전송
@@ -323,7 +331,7 @@ export default function TelegramSettings() {
       <div className="text-muted" style={{ fontSize: 12, marginTop: 8 }}>
         이 두 목록은 구글에 올려 둔 알림 스크립트(Apps Script)에도 자동으로 전달됩니다. Gmail 임시보관함에 있는 '[Correo-alert-config]' 초안 한 통을
         통해 전달하므로 지우거나 고치지 마세요.{" "}
-        <button className="btn btn-secondary" onClick={() => void syncLists(cfg.blockedSenders, cfg.alwaysSenders)}>
+        <button className="btn btn-secondary" onClick={() => void syncLists(cfg.blockedSenders, cfg.alwaysSenders, cfg.repliesToMine !== false)}>
           지금 전달
         </button>{" "}
         {syncMsg}

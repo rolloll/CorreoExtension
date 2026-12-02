@@ -9,7 +9,7 @@ import { checkSortaInstalled } from "./sortaBridge";
 import { activeProvider, loadAiConfig, providerLabel } from "./aiProviders";
 import { estimateRun, formatCostUsd, formatTokens, loadKrwRate, newUsageStats, summarizeMessages, type RunEstimate } from "./aiSummary";
 import KeywordChips from "./KeywordChips";
-import { DEFAULT_GROUPS, DEFAULT_OTHER_GROUP, groupOf as groupOfRaw, loadGroups, loadOtherGroup, saveGroups, saveOtherGroup, type MailGroup } from "./groups";
+import { DEFAULT_GROUPS, DEFAULT_OTHER_GROUP, groupOf as groupOfRaw, isGroupsConfigured, loadGroups, loadOtherGroup, saveGroups, saveOtherGroup, type MailGroup } from "./groups";
 import "./DayView.css";
 
 type DirFilter = "all" | "received" | "sent";
@@ -17,12 +17,6 @@ type DirFilter = "all" | "received" | "sent";
 function toDateStr(d: Date): string {
   const p = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-}
-
-function daysAgo(n: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() - n);
-  return toDateStr(d);
 }
 
 function openThread(threadId: string) {
@@ -84,6 +78,8 @@ export default function DayView() {
   const groupOf = (m: DayMessage, g: MailGroup[]) => groupOfRaw(m, g, otherName);
   const [groupFilter, setGroupFilter] = useState("all");
   const [editingGroups, setEditingGroups] = useState(false);
+  // false until the user has chosen categories (or chosen to have none): then the view offers to set them up.
+  const [groupsConfigured, setGroupsConfigured] = useState(true);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [stats, setStats] = useState<RangeStats | null>(null);
   // messageId -> null (tracked, no read yet) | first-read time; absent = not tracked
@@ -93,6 +89,7 @@ export default function DayView() {
 
   useEffect(() => {
     loadGroups().then(setGroups).catch(() => {});
+    isGroupsConfigured().then(setGroupsConfigured).catch(() => {});
     void loadKrwRate();
     loadOtherGroup().then(setOtherName).catch(() => {});
     // The connected Gmail account plus its send-as aliases and the extras added in 설정.
@@ -162,11 +159,6 @@ export default function DayView() {
     }
   }
 
-  function setRange(f: string, t: string) {
-    setFrom(f);
-    setTo(t);
-  }
-
   function changeFrom(v: string) {
     if (!v) return;
     setFrom(v);
@@ -182,7 +174,8 @@ export default function DayView() {
   const received = messages?.filter((m) => m.direction === "received").length ?? 0;
   const sent = messages?.filter((m) => m.direction === "sent").length ?? 0;
   const byDir = messages?.filter((m) => filter === "all" || m.direction === filter) ?? [];
-  const groupNames = [...groups.map((g) => g.name), otherName];
+  // With no categories there is nothing to group by: no chips, no tags, no fallback group.
+  const groupNames = groups.length > 0 ? [...groups.map((g) => g.name), otherName] : [];
   const groupCount = (name: string) => byDir.filter((m) => groupOf(m, groups) === name).length;
   // A removed group can leave a stale selection behind; fall back to showing all.
   const activeGroup = groupNames.includes(groupFilter) ? groupFilter : "all";
@@ -207,7 +200,7 @@ export default function DayView() {
   async function runExport() {
     setExportMsg(null);
     setUsageMsg(null);
-    const opts: ExportOptions = { groupOf: (m) => groupOf(m, groups) };
+    const opts: ExportOptions = groups.length > 0 ? { groupOf: (m) => groupOf(m, groups) } : {};
     if (withSummary) {
       const cfg = await loadAiConfig();
       const provider = activeProvider(cfg);
@@ -296,6 +289,7 @@ export default function DayView() {
 
   function updateGroups(next: MailGroup[]) {
     setGroups(next);
+    setGroupsConfigured(true);
     void saveGroups(next);
   }
 
@@ -303,13 +297,6 @@ export default function DayView() {
     { key: "all", label: "전체", n: received + sent },
     { key: "received", label: "받은 메일", n: received },
     { key: "sent", label: "보낸 메일", n: sent },
-  ];
-
-  const presets: { label: string; f: string; t: string }[] = [
-    { label: "오늘", f: todayStr, t: todayStr },
-    { label: "어제", f: daysAgo(1), t: daysAgo(1) },
-    { label: "최근 7일", f: daysAgo(6), t: todayStr },
-    { label: "최근 30일", f: daysAgo(29), t: todayStr },
   ];
 
   let lastDay = "";
@@ -320,9 +307,15 @@ export default function DayView() {
         <span className="dv-title">기간별</span>
       </div>
       <div className="dv-picker">
-        <input type="date" className="dv-date" value={from} max={todayStr} onChange={(e) => changeFrom(e.target.value)} />
+        <label className="dv-date-label">
+          탐색 시작일
+          <input type="date" className="dv-date" value={from} max={todayStr} onChange={(e) => changeFrom(e.target.value)} />
+        </label>
         <span className="dv-sep">~</span>
-        <input type="date" className="dv-date" value={to} max={todayStr} onChange={(e) => changeTo(e.target.value)} />
+        <label className="dv-date-label">
+          탐색 종료일
+          <input type="date" className="dv-date" value={to} max={todayStr} onChange={(e) => changeTo(e.target.value)} />
+        </label>
       </div>
       <div className="dv-accounts" role="group" aria-label="내 계정">
         <button
@@ -362,13 +355,6 @@ export default function DayView() {
           </button>
         )}
       </div>
-      <div className="dv-presets">
-        {presets.map((p) => (
-          <button key={p.label} type="button" className="dv-preset" onClick={() => setRange(p.f, p.t)}>
-            {p.label}
-          </button>
-        ))}
-      </div>
       <div className="dv-tabs">
         {tabs.map((t) => (
           <button
@@ -382,8 +368,32 @@ export default function DayView() {
         ))}
       </div>
 
+      {!groupsConfigured && (
+        <div className="dv-onboard">
+          <div className="dv-onboard-title">메일을 어떤 카테고리로 나눠 볼까요?</div>
+          <div className="text-muted dv-group-help">
+            카테고리 이름과, 제목이나 보낸·받는 사람에 들어 있는 키워드를 직접 정합니다. 처음에 정해 둔 카테고리는 없고, 나중에 '그룹 설정'에서 언제든
+            바꿀 수 있습니다. 나누지 않아도 됩니다.
+          </div>
+          <div className="dv-group-row">
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                updateGroups([{ name: "카테고리 1", keywords: [] }]);
+                setEditingGroups(true);
+              }}
+            >
+              카테고리 만들기
+            </button>
+            <button type="button" className="btn btn-ghost" onClick={() => updateGroups([])}>
+              나누지 않고 사용
+            </button>
+          </div>
+        </div>
+      )}
       <div className="dv-groups">
-        {["all", ...groupNames].map((name) => (
+        {["all", ...groupNames].filter((name) => groups.length > 0 || name !== "all").map((name) => (
           <button
             key={name}
             type="button"
@@ -395,7 +405,7 @@ export default function DayView() {
           </button>
         ))}
         <button type="button" className="dv-preset dv-group-edit" onClick={() => setEditingGroups((v) => !v)}>
-          {editingGroups ? "닫기" : "그룹 설정"}
+          {editingGroups ? "닫기" : groups.length > 0 ? "그룹 설정" : "카테고리 설정"}
         </button>
       </div>
       {editingGroups && (
@@ -451,9 +461,15 @@ export default function DayView() {
             >
               + 그룹 추가
             </button>
-            <button type="button" className="dv-preset" onClick={() => updateGroups(DEFAULT_GROUPS)}>
-              기본값으로
-            </button>
+            {groups.length > 0 && (
+              <button
+                type="button"
+                className="dv-preset"
+                onClick={() => window.confirm("카테고리를 모두 지울까요?") && updateGroups([])}
+              >
+                모두 지우기
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -543,7 +559,11 @@ export default function DayView() {
           </div>
         )}
         {messages && shown.length === 0 && <div className="dv-empty text-muted">해당 기간의 메일이 없습니다.</div>}
-        {truncated && <div className="dv-note">메일이 많아 최근 1,000통까지만 표시합니다. 기간을 좁혀 보세요.</div>}
+        {truncated && (
+          <div className="dv-note">
+            메일이 많아 최근 {stats ? stats.total.toLocaleString("ko-KR") : "일부"}통까지만 표시합니다. 기간을 좁히거나, 설정 → 고급 설정에서 상한을 늘려 보세요.
+          </div>
+        )}
         {shown.map((m) => {
           const names = m.peers.map((p) => p.name || p.addr);
           const peerText = names.length
@@ -598,7 +618,7 @@ export default function DayView() {
                     )}
                   </div>
                   <div className="dv-item-subject">
-                    <span className="dv-group-tag">{groupOf(m, groups)}</span>
+                    {groups.length > 0 && <span className="dv-group-tag">{groupOf(m, groups)}</span>}
                     {m.subject}
                     {m.messageId in reads && (
                       <span className={`dv-read ${reads[m.messageId] ? "on" : ""}`}>

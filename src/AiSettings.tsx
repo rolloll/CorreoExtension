@@ -31,11 +31,6 @@ import {
   type UsageTotals,
 } from "./aiSummary";
 
-function ymd(d: Date): string {
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-}
-
 // Settings block: one saved key per AI service, the selected one summarizes
 // mail in the date-range export.
 export default function AiSettings() {
@@ -55,9 +50,9 @@ export default function AiSettings() {
   const [krw, setKrw] = useState(String(DEFAULT_KRW_RATE));
   const [daily, setDaily] = useState<DailyUsage>({});
   const [period, setPeriod] = useState<UsagePeriod>("day");
-  // Reference range of the usage table (local dates); blank = no limit on that side.
-  const [usageFrom, setUsageFrom] = useState(() => ymd(new Date(Date.now() - 29 * 86400000)));
-  const [usageTo, setUsageTo] = useState(() => ymd(new Date()));
+  // Range of the usage table (local dates); blank = no limit on that side.
+  const [usageFrom, setUsageFrom] = useState("");
+  const [usageTo, setUsageTo] = useState("");
   const [prompt, setPrompt] = useState(DEFAULT_SUMMARY_PROMPT);
   const [promptSaved, setPromptSaved] = useState(DEFAULT_SUMMARY_PROMPT);
   const [promptMsg, setPromptMsg] = useState<string | null>(null);
@@ -361,22 +356,19 @@ export default function AiSettings() {
           </label>
         ))}
       </div>
-      <div style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 6, flexWrap: "wrap" }}>
-        <span className="text-muted" style={{ fontSize: 12 }}>
-          기준일
+      <div style={{ display: "flex", gap: 8, alignItems: "flex-end", marginBottom: 6, flexWrap: "wrap" }}>
+        <label className="text-muted" style={{ display: "flex", flexDirection: "column", gap: 2, fontSize: 12 }}>
+          탐색 시작일
+          <input className="input" type="date" value={usageFrom} max={usageTo || undefined} onChange={(e) => setUsageFrom(e.target.value)} />
+        </label>
+        <span style={{ paddingBottom: 8 }}>~</span>
+        <label className="text-muted" style={{ display: "flex", flexDirection: "column", gap: 2, fontSize: 12 }}>
+          탐색 종료일
+          <input className="input" type="date" value={usageTo} min={usageFrom || undefined} onChange={(e) => setUsageTo(e.target.value)} />
+        </label>
+        <span className="text-muted" style={{ fontSize: 12, paddingBottom: 8 }}>
+          비워 두면 그쪽은 제한 없이 전체를 봅니다.
         </span>
-        <input className="input" type="date" value={usageFrom} max={usageTo || undefined} onChange={(e) => setUsageFrom(e.target.value)} aria-label="시작일" />
-        <span>-</span>
-        <input className="input" type="date" value={usageTo} min={usageFrom || undefined} onChange={(e) => setUsageTo(e.target.value)} aria-label="종료일" />
-        <button
-          className="btn btn-secondary"
-          onClick={() => {
-            setUsageFrom("");
-            setUsageTo("");
-          }}
-        >
-          전체 기간
-        </button>
       </div>
       <div style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 6, flexWrap: "wrap" }}>
         <span className="text-muted" style={{ fontSize: 12 }}>
