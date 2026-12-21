@@ -492,11 +492,6 @@ interface ThreadGetResponse {
   messages?: MessageMeta[];
 }
 
-// Every value of a header that can repeat (Delivered-To appears once per hop).
-function headerValues(msg: MessageMeta, name: string): string[] {
-  return (msg.payload?.headers ?? []).filter((h) => h.name.toLowerCase() === name.toLowerCase()).map((h) => h.value);
-}
-
 function headerValue(msg: MessageMeta, name: string): string | undefined {
   return msg.payload?.headers?.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value;
 }
@@ -1249,8 +1244,7 @@ export async function listMessagesInRange(
     const cc = extractAddresses(headerValue(msg, "Cc") || "");
     // A group copy whose From is my alias is "received", not "sent".
     const isMine = isMyMessage(msg, from, sendFrom);
-    const delivered = headerValues(msg, "Delivered-To");
-    if (!matchesAccount(opts.accounts ?? [], isMine, from, to, cc, delivered)) continue;
+    if (!matchesAccount(opts.accounts ?? [], isMine, from, to)) continue;
     if (!matchesCounterpart(counterpart, isMine, from, to, cc, sendFrom)) continue;
     const peers = isMine
       ? [...to, ...(to.length === 0 ? cc : [])].filter((a) => !sendFrom.has(a.addr))

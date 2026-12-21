@@ -17,14 +17,13 @@ export function cleanAccounts(accountsRaw: string[]): string[] {
 }
 
 // Gmail search for the range, narrowed by the chosen filters. {a b} is OR, and
-// separate groups are AND-ed. `deliveredto:` is the account that actually
-// received the message (covers aliases / group delivery where it isn't in To).
-// With several accounts selected, mail of any of them matches.
+// separate groups are AND-ed. With several accounts selected, mail of any of
+// them matches.
 export function buildRangeQuery(startSec: number, endSec: number, counterpartRaw: string, accountsRaw: string[]): string {
   let q = `after:${startSec} before:${endSec} -in:draft`;
   const accounts = cleanAccounts(accountsRaw);
   if (accounts.length) {
-    q += ` {${accounts.map((a) => `from:${a} to:${a} cc:${a} deliveredto:${a}`).join(" ")}}`;
+    q += ` {${accounts.map((a) => `from:${a} to:${a}`).join(" ")}}`;
   }
   const who = cleanTerm(counterpartRaw);
   // The bare-text term catches mail reflected by a group, whose From is the group.
@@ -34,27 +33,14 @@ export function buildRangeQuery(startSec: number, endSec: number, counterpartRaw
 
 // Exact check on the real headers (the search above only narrows candidates).
 // Sent mail belongs to the account it was sent FROM; received mail to the
-// account it was addressed TO (or delivered to via alias/group). Mail where the
-// account is only in Cc is excluded.
-export function matchesAccount(
-  accountsRaw: string[],
-  isMine: boolean,
-  from: Addr[],
-  to: Addr[],
-  cc: Addr[],
-  deliveredTo: string[],
-): boolean {
+// account named in its To header (other recipients don't matter). Mail only
+// Cc'd, Bcc'd or relayed through a group/alias to the account is excluded.
+export function matchesAccount(accountsRaw: string[], isMine: boolean, from: Addr[], to: Addr[]): boolean {
   const accounts = cleanAccounts(accountsRaw);
   if (accounts.length === 0) return true;
   const chosen = new Set(accounts);
   if (isMine) return from.some((a) => chosen.has(a.addr));
-  // Addressed to the account directly: always a match.
-  if (to.some((a) => chosen.has(a.addr))) return true;
-  // Only CC'd: not a match (CC copies are also "delivered to" the account, so
-  // this must be checked before the delivery test).
-  if (cc.some((a) => chosen.has(a.addr))) return false;
-  // Neither To nor Cc: alias / group delivery.
-  return deliveredTo.some((d) => chosen.has(d.trim().toLowerCase()));
+  return to.some((a) => chosen.has(a.addr));
 }
 
 // The other side of the conversation: the sender of received mail, or the
