@@ -34,7 +34,8 @@ export function buildRangeQuery(startSec: number, endSec: number, counterpartRaw
 
 // Exact check on the real headers (the search above only narrows candidates).
 // Sent mail belongs to the account it was sent FROM; received mail to the
-// account it was addressed or delivered TO.
+// account it was addressed TO (or delivered to via alias/group). Mail where the
+// account is only in Cc is excluded.
 export function matchesAccount(
   accountsRaw: string[],
   isMine: boolean,
@@ -47,11 +48,13 @@ export function matchesAccount(
   if (accounts.length === 0) return true;
   const chosen = new Set(accounts);
   if (isMine) return from.some((a) => chosen.has(a.addr));
-  return (
-    to.some((a) => chosen.has(a.addr)) ||
-    cc.some((a) => chosen.has(a.addr)) ||
-    deliveredTo.some((d) => chosen.has(d.trim().toLowerCase()))
-  );
+  // Addressed to the account directly: always a match.
+  if (to.some((a) => chosen.has(a.addr))) return true;
+  // Only CC'd: not a match (CC copies are also "delivered to" the account, so
+  // this must be checked before the delivery test).
+  if (cc.some((a) => chosen.has(a.addr))) return false;
+  // Neither To nor Cc: alias / group delivery.
+  return deliveredTo.some((d) => chosen.has(d.trim().toLowerCase()));
 }
 
 // The other side of the conversation: the sender of received mail, or the
