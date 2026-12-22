@@ -423,6 +423,32 @@ async function loadHighlightSet(): Promise<void> {
   const chosen = (s["correo_aliases"] as { highlight?: string[] } | undefined)?.highlight;
   const list = chosen ?? (email ? [email] : []);
   highlightSet = new Set(list.map((a) => a.trim().toLowerCase()));
+  const cfg = s["correo_aliases"] as { highlightBg?: string; highlightFg?: string } | undefined;
+  applyHighlightColors(cfg?.highlightBg, cfg?.highlightFg);
+}
+
+// Blend #rrggbb towards black by `amount` (0..1).
+function darken(hex: string, amount: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  const ch = (shift: number) => Math.round(((n >> shift) & 255) * (1 - amount));
+  return `#${[16, 8, 0].map((s) => ch(s).toString(16).padStart(2, "0")).join("")}`;
+}
+
+// The user's highlight colours become CSS variables read by content.css; with
+// none chosen the built-in look stays.
+function applyHighlightColors(bg?: string, fg?: string): void {
+  const root = document.documentElement;
+  const valid = (c?: string): c is string => !!c && /^#[0-9a-fA-F]{6}$/.test(c);
+  if (valid(bg)) {
+    root.style.setProperty("--correo-hl-bg", bg);
+    root.style.setProperty("--correo-hl-bg-hover", darken(bg, 0.08));
+    root.style.setProperty("--correo-hl-bar", darken(bg, 0.45));
+  } else {
+    ["--correo-hl-bg", "--correo-hl-bg-hover", "--correo-hl-bar"].forEach((v) => root.style.removeProperty(v));
+  }
+  if (valid(fg)) root.style.setProperty("--correo-hl-fg", fg);
+  else root.style.removeProperty("--correo-hl-fg");
+  root.classList.toggle("correo-hl-fg", valid(fg));
 }
 
 const AUTO_SYNC_MAX_AGE_MS = 5 * 60_000;

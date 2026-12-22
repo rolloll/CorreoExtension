@@ -156,6 +156,9 @@
   flex: none;
 }
 
+.lb-add-row { display: flex; gap: 6px; padding: 8px 14px; align-items: center; }
+.lb-add-row .input { flex: 1; min-width: 0; }
+.lb-rename-input { flex: 1; min-width: 0; padding: 2px 6px; font-size: 13px; }
 .lb-row-name {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -212,3 +215,13 @@
   background: color-mix(in srgb, #b3261e 10%, transparent);
   border-color: color-mix(in srgb, #b3261e 40%, transparent);
 }
+
+.lb-list-head { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 10px 14px 6px; }
+.lb-list-empty { padding: 14px; }
+.lb-list-label { padding: 10px 8px 4px; font-size: 13px; font-weight: 700; border-bottom: 1px solid var(--color-divider); overflow-wrap: anywhere; }
+.lb-list-item { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 5px 8px; font-size: 12px; border-bottom: 1px solid color-mix(in srgb, var(--color-text) 6%, transparent); }
+.lb-list-who { flex: none; font-size: 11px; color: var(--color-accent-700); }
+.lb-list-address { min-width: 0; overflow-wrap: anywhere; user-select: text; }
+.lb-list-notes { margin-left: auto; font-size: 11px; color: var(--color-neutral-600); }
+.lb-list-actions { display: flex; gap: 2px; flex: none; align-self: center; margin-left: auto; }
+.lb-list-notes + .lb-list-actions { margin-left: 0; }

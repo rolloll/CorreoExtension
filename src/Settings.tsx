@@ -4,7 +4,7 @@ import LabelRoleSettings from "./LabelRoleSettings";
 import GenericAddressSettings from "./GenericAddressSettings";
 import AdvancedSettings from "./AdvancedSettings";
 import { loadLabelConfig } from "./labelConfig";
-import { isValidAddress, loadAliasConfig, normalizeAddress, saveAliasConfig, type AliasConfig } from "./aliases";
+import { DEFAULT_HIGHLIGHT_BG, DEFAULT_HIGHLIGHT_FG, isHexColor, isValidAddress, loadAliasConfig, normalizeAddress, saveAliasConfig, type AliasConfig } from "./aliases";
 import BackupSettings from "./BackupSettings";
 import OpenModeSettings from "./OpenModeSettings";
 import { checkForUpdate, loadUpdateInfo, type UpdateInfo } from "./updateCheck";
@@ -349,6 +349,42 @@ export default function Settings({
               {a}
             </label>
           ))}
+        </div>
+        <div className="st-toggle-hint">강조 색상</div>
+        <div style={{ display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap", margin: "8px 0", fontSize: 13 }}>
+          <label className="checkline">
+            배경색
+            <input
+              type="color"
+              value={isHexColor(aliasCfg.highlightBg) ? aliasCfg.highlightBg : DEFAULT_HIGHLIGHT_BG}
+              onChange={(e) => updateAlias({ ...aliasCfg, highlightBg: e.target.value })}
+            />
+          </label>
+          <label className="checkline">
+            글자색
+            <input
+              type="color"
+              value={isHexColor(aliasCfg.highlightFg) ? aliasCfg.highlightFg : DEFAULT_HIGHLIGHT_FG}
+              onChange={(e) => updateAlias({ ...aliasCfg, highlightFg: e.target.value })}
+            />
+          </label>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={() => updateAlias({ ...aliasCfg, highlightBg: undefined, highlightFg: undefined })}
+          >
+            기본 색으로
+          </button>
+        </div>
+        <div
+          style={{
+            padding: "8px 12px",
+            fontSize: 13,
+            background: isHexColor(aliasCfg.highlightBg) ? aliasCfg.highlightBg : DEFAULT_HIGHLIGHT_BG,
+            color: isHexColor(aliasCfg.highlightFg) ? aliasCfg.highlightFg : DEFAULT_HIGHLIGHT_FG,
+          }}
+        >
+          미리보기: Re: [마케팅팀] 1월 비독점 런칭 및 프로모션 진행 안내의 건
         </div>
       </div>
 

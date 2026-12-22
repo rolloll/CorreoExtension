@@ -35,19 +35,49 @@ function directionLabel(m: DayMessage): string {
   return m.mine ? "보냄(나)" : "보냄(타인)";
 }
 
-// Oldest first reads more naturally in a file than the on-screen newest-first.
-function chronological(messages: DayMessage[]): DayMessage[] {
-  return [...messages].sort((a, b) => a.timeMs - b.timeMs);
+// One entry per conversation (thread): the newest mail in the range stands for
+// the thread, `count` / `firstMs` describe the rest. Newest thread first.
+interface ThreadRow {
+  latest: DayMessage;
+  count: number;
+  firstMs: number;
+}
+
+function byThread(messages: DayMessage[]): ThreadRow[] {
+  const map = new Map<string, ThreadRow>();
+  for (const m of messages) {
+    const row = map.get(m.threadId);
+    if (!row) {
+      map.set(m.threadId, { latest: m, count: 1, firstMs: m.timeMs });
+      continue;
+    }
+    row.count++;
+    if (m.timeMs > row.latest.timeMs) row.latest = m;
+    if (m.timeMs < row.firstMs) row.firstMs = m.timeMs;
+  }
+  return [...map.values()].sort((a, b) => b.latest.timeMs - a.latest.timeMs);
 }
 
 export function buildExport(messages: DayMessage[], format: ExportFormat, opts: ExportOptions = {}): string {
   const { groupOf, summaries } = opts;
-  const rows = chronological(messages);
+  const rows = byThread(messages);
+  // Group names like "웹툰/태국/레진TH" become 대분류 / 중분류 / 소분류 columns.
+  const levels = groupOf ? Math.max(1, ...rows.map((r) => groupOf(r.latest).split("/").length)) : 0;
+  const LEVEL_NAMES = ["대분류", "중분류", "소분류"];
+  const groupHeader = levels > 1 ? Array.from({ length: levels }, (_, i) => LEVEL_NAMES[i] ?? `${i + 1}단계`) : ["그룹"];
+  const groupCells = (m: DayMessage): string[] => {
+    if (!groupOf) return [];
+    if (levels <= 1) return [groupOf(m)];
+    const parts = groupOf(m).split("/").map((s) => s.trim());
+    return Array.from({ length: levels }, (_, i) => parts[i] ?? "");
+  };
   if (format === "csv") {
     const header = [
-      "일시",
+      "최신 일시",
+      "최초 일시",
+      "메일 수",
       "구분",
-      ...(groupOf ? ["그룹"] : []),
+      ...(groupOf ? groupHeader : []),
       "제목",
       ...(summaries ? ["요약"] : []),
       "보낸 사람",
@@ -56,10 +86,12 @@ export function buildExport(messages: DayMessage[], format: ExportFormat, opts: 
     ];
     const lines = [
       header,
-      ...rows.map((m) => [
+      ...rows.map(({ latest: m, count, firstMs }) => [
         fmtTime(m.timeMs),
+        fmtTime(firstMs),
+        String(count),
         directionLabel(m),
-        ...(groupOf ? [groupOf(m)] : []),
+        ...groupCells(m),
         m.subject,
         // One line per cell keeps the CSV easy to filter and sort.
         ...(summaries ? [(summaries[m.messageId] ?? "").replace(/\n/g, " / ")] : []),
@@ -73,10 +105,11 @@ export function buildExport(messages: DayMessage[], format: ExportFormat, opts: 
   }
   return (
     rows
-      .map((m) => {
+      .map(({ latest: m, count, firstMs }) => {
         const out = [
           `[${fmtTime(m.timeMs)}] ${directionLabel(m)}${groupOf ? ` [${groupOf(m)}]` : ""}`,
           `제목: ${m.subject}`,
+          `대화: 메일 ${count}통 (최초 ${fmtTime(firstMs)})`,
         ];
         const summary = summaries?.[m.messageId];
         if (summary) out.push(...summary.split("\n").map((l, i) => (i === 0 ? `요약: ${l}` : `      ${l}`)));

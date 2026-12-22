@@ -270,16 +270,27 @@ div.xT:has(> div.y6) {
 }
 
 /* Mail addressed to me directly (To, regardless of who is on Cc). */
+/* Colours come from Settings (variables set by the content script). */
 tr.zA.correo-to-me > td {
-  background-color: #e3ebf3 !important;
+  background-color: var(--correo-hl-bg, #e3ebf3) !important;
 }
 
 tr.zA.correo-to-me > td:first-child {
-  box-shadow: inset 4px 0 0 #5980a6;
+  box-shadow: inset 4px 0 0 var(--correo-hl-bar, #5980a6);
 }
 
 tr.zA.correo-to-me:hover > td {
-  background-color: #d4e1ee !important;
+  background-color: var(--correo-hl-bg-hover, #d4e1ee) !important;
+}
+
+/* Text colour only when the user picked one (Gmail's own colours otherwise). */
+html.correo-hl-fg tr.zA.correo-to-me > td,
+html.correo-hl-fg tr.zA.correo-to-me .bog,
+html.correo-hl-fg tr.zA.correo-to-me .y2,
+html.correo-hl-fg tr.zA.correo-to-me .yW span,
+html.correo-hl-fg tr.zA.correo-to-me .yX,
+html.correo-hl-fg tr.zA.correo-to-me .xW span {
+  color: var(--correo-hl-fg) !important;
 }
 
 /* Bold only while unread (Gmail marks unread rows with .zE); read rows keep

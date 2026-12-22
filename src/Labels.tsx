@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { LabelOut } from "./types";
 import {
   listLabels,
@@ -13,15 +13,24 @@ import {
 } from "./gmail/api";
 import type { Person } from "./contacts/api";
 import { listContacts, listDirectoryPeople } from "./contacts/api";
-import { IconChevronUp, IconChevronDown, IconMerge, IconTrash } from "./icons";
+import { IconChevronUp, IconChevronDown, IconEdit, IconMerge, IconPlus, IconTrash } from "./icons";
 import { stripOrderPrefix } from "./labelNames";
+import { addPastRule } from "./ruleHistory";
+import RuleList from "./RuleList";
 import "./Labels.css";
 
-type Sub = "rule" | "tidy";
+type Sub = "rule" | "tidy" | "list";
 
 interface AddressOption {
   name: string;
   email: string;
+}
+
+// "@mrblue.com", "mrblue.com" or even "someone@mrblue.com" -> "@mrblue.com"; "" if not a domain.
+function normalizeDomain(raw: string): string {
+  const s = raw.trim().toLowerCase();
+  const d = (s.includes("@") ? s.slice(s.lastIndexOf("@") + 1) : s).replace(/^\.+|\.+$/g, "");
+  return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(d) ? `@${d}` : "";
 }
 
 function personToOption(p: Person): AddressOption | null {
@@ -98,6 +107,7 @@ function collectLabelRenames(nodes: OrderNode[], parentPath: string): { id: stri
 
 interface FlatRow {
   label: LabelOut | null;
+  segment: string;
   displayName: string;
   fullPath: string;
   depth: number;
@@ -112,6 +122,7 @@ function flattenOrderTree(nodes: OrderNode[], parentPath: number[], depth: numbe
     const fullPath = pathPrefix ? `${pathPrefix}/${node.segment}` : node.segment;
     out.push({
       label: node.label,
+      segment: node.segment,
       displayName: stripOrderPrefix(node.segment),
       fullPath,
       depth,
@@ -146,7 +157,7 @@ export default function Labels({
   const [ruleFuture, setRuleFuture] = useState(true);
   const [ruleExisting, setRuleExisting] = useState(true);
   const [ruleArchive, setRuleArchive] = useState(true);
-  const [ruleToSoloOnly, setRuleToSoloOnly] = useState(true);
+  const [ruleToSoloOnly, setRuleToSoloOnly] = useState(false);
   const [ruleBusy, setRuleBusy] = useState(false);
   const [ruleDone, setRuleDone] = useState<string | null>(null);
   const [ruleError, setRuleError] = useState<string | null>(null);
@@ -158,6 +169,16 @@ export default function Labels({
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [activeRowPath, setActiveRowPath] = useState<string | null>(null);
+  // Row whose name is being edited (by full path) and the text typed so far.
+  const [editing, setEditing] = useState<{ path: string; value: string } | null>(null);
+  const [renameBusy, setRenameBusy] = useState(false);
+  const renameGuard = useRef(false);
+  // 라벨 정리: adding a label by hand (a "/" in the path makes a sub-label).
+  const [newLabel, setNewLabel] = useState("");
+  const [newLabelBusy, setNewLabelBusy] = useState(false);
+  const newLabelRef = useRef<HTMLInputElement>(null);
+  // 새 규칙: match one address, or a whole domain such as @mrblue.com.
+  const [ruleKind, setRuleKind] = useState<"address" | "domain">("address");
 
   function refreshLabels() {
     return listLabels().then((ls) => {
@@ -187,6 +208,7 @@ export default function Labels({
     if (initialAddress) {
       setSub("rule");
       setRuleWho("from");
+      setRuleKind("address");
       setRuleAddr(initialAddress);
       setRuleDone(null);
       onConsumeInitialAddress();
@@ -210,15 +232,21 @@ export default function Labels({
   // is *among* the recipients, it can't say "and nobody else was on it" —
   // so a future-mail filter is only offered for "from" rules, or "to" rules
   // that dropped the solo-recipient requirement.
-  const canUseFilter = ruleWho === "from" || (ruleWho === "to" && !ruleToSoloOnly);
-  const ruleInvalid = !ruleAddr.trim() || !ruleTarget || (!ruleExisting && !(ruleFuture && canUseFilter));
+  const isDomain = ruleKind === "domain";
+  // A domain is matched as "@domain" (Gmail's from:/to: accept it); the solo-recipient
+  // check only makes sense for one exact address.
+  const soloOnly = ruleToSoloOnly && !isDomain;
+  const canUseFilter = ruleWho === "from" || (ruleWho === "to" && !soloOnly);
+  // What the rule matches: the typed address, or the cleaned-up domain ("" if it isn't one).
+  const ruleKey = isDomain ? normalizeDomain(ruleAddr) : ruleAddr.trim();
+  const ruleInvalid = !ruleKey || !ruleTarget || (!ruleExisting && !(ruleFuture && canUseFilter));
 
   const ruleSummary =
-    (ruleAddr.trim() || "(주소 미입력)") +
-    (ruleWho === "from" ? "에서 온" : ruleToSoloOnly ? "만 단독 수신자인(참조 무관)" : "이 받는 사람에 포함된") +
+    (ruleKey ? (isDomain ? `${ruleKey} 도메인 전체` : ruleKey) : isDomain ? "(도메인 미입력)" : "(주소 미입력)") +
+    (ruleWho === "from" ? "에서 온" : soloOnly ? "만 단독 수신자인(참조 무관)" : isDomain ? " 주소가 받는 사람에 포함된" : "이 받는 사람에 포함된") +
     ` 메일에 "${ruleTarget || "?"}" 라벨을 붙입니다.` +
     (ruleArchive ? " 받은편지함은 건너뜁니다." : "") +
-    (ruleWho === "to" && ruleToSoloOnly
+    (ruleWho === "to" && soloOnly
       ? " 단독 수신 조건은 필터로 만들 수 없어 이미 받은 메일에만 적용됩니다."
       : ruleFuture && ruleExisting
         ? " 앞으로 오는 메일과 이미 받은 메일 모두."
@@ -229,7 +257,7 @@ export default function Labels({
             : "");
 
   async function applyRule() {
-    const addr = ruleAddr.trim();
+    const addr = ruleKey;
     const path = ruleTarget;
     if (!addr || !path) return;
     setRuleBusy(true);
@@ -238,7 +266,7 @@ export default function Labels({
     try {
       const label = await ensureLabel(path);
       const parts: string[] = [];
-      if (ruleWho === "to" && ruleToSoloOnly) {
+      if (ruleWho === "to" && soloOnly) {
         if (ruleExisting) {
           const n = await applySoloRecipientLabel(addr, label.id, ruleArchive);
           parts.push(`기존 메일 ${n}건에 적용했습니다`);
@@ -253,6 +281,10 @@ export default function Labels({
           const n = await applyLabelToExisting(query, label.id, ruleArchive);
           parts.push(`기존 메일 ${n}건에 적용했습니다`);
         }
+      }
+      // No filter was made, so Gmail keeps no record of this rule.
+      if (!(ruleFuture && canUseFilter)) {
+        await addPastRule({ who: ruleWho, address: addr, labelId: label.id, solo: ruleWho === "to" && soloOnly });
       }
       setRuleDone(`"${path}" — ${parts.join(", ") || "규칙을 저장했습니다"}.`);
       setRuleAddr("");
@@ -322,6 +354,108 @@ export default function Labels({
       });
     }
     setOrderBusy(false);
+  }
+
+  async function addLabel() {
+    const path = newLabel
+      .split("/")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .join("/");
+    if (!path || newLabelBusy) return;
+    if (orderDirty) {
+      setOrderMsg({ type: "err", text: "바꾼 순서가 저장되지 않았습니다. 순서를 먼저 저장한 뒤 라벨을 추가하세요." });
+      return;
+    }
+    if (labels.some((l) => l.name.toLowerCase() === path.toLowerCase())) {
+      setOrderMsg({ type: "err", text: `"${path}" 라벨이 이미 있습니다.` });
+      return;
+    }
+    setNewLabelBusy(true);
+    setOrderMsg(null);
+    try {
+      await ensureLabel(path);
+      await refreshLabels();
+      setActiveRowPath(path);
+      setNewLabel("");
+      setOrderMsg({ type: "ok", text: `"${path}" 라벨을 만들었습니다.` });
+    } catch (e) {
+      setOrderMsg({ type: "err", text: String(e) });
+    } finally {
+      setNewLabelBusy(false);
+    }
+  }
+
+  function startAddUnder(row: FlatRow) {
+    setNewLabel(`${row.fullPath}/`);
+    newLabelRef.current?.focus();
+  }
+
+  function startRename(row: FlatRow) {
+    if (orderDirty) {
+      setOrderMsg({ type: "err", text: "바꾼 순서가 저장되지 않았습니다. 순서를 먼저 저장한 뒤 이름을 수정하세요." });
+      return;
+    }
+    setOrderMsg(null);
+    setActiveRowPath(row.fullPath);
+    setEditing({ path: row.fullPath, value: row.displayName });
+  }
+
+  // Renames the label shown in `row` and everything below it, keeping the
+  // 순번 prefix ("02_") of the row itself. Labels are matched by Gmail's id, so
+  // anything of Correo's that points at a label by id keeps working.
+  async function doRename(row: FlatRow, typed: string) {
+    const display = typed.trim();
+    // Enter and the blur that follows it both land here: handle one.
+    if (renameGuard.current) return;
+    renameGuard.current = true;
+    try {
+      await renameRow(row, display);
+    } finally {
+      renameGuard.current = false;
+    }
+  }
+
+  async function renameRow(row: FlatRow, display: string) {
+    setEditing(null);
+    if (!display || display === row.displayName) return;
+    if (display.includes("/")) {
+      setOrderMsg({ type: "err", text: '이름에 "/"를 넣을 수 없습니다. (하위 라벨은 규칙 만들기에서 "/"로 만듭니다)' });
+      return;
+    }
+    const prefix = row.segment.slice(0, row.segment.length - row.displayName.length);
+    const cut = row.fullPath.lastIndexOf("/");
+    const parent = cut < 0 ? "" : row.fullPath.slice(0, cut + 1);
+    const newFull = `${parent}${prefix}${display}`;
+    const affected = labels.filter((l) => l.name === row.fullPath || l.name.startsWith(`${row.fullPath}/`));
+    const clash = labels.find(
+      (l) =>
+        (l.name === newFull || l.name.startsWith(`${newFull}/`)) &&
+        !affected.some((a) => a.id === l.id),
+    );
+    if (clash) {
+      setOrderMsg({ type: "err", text: `"${newFull}" 이름의 라벨이 이미 있습니다.` });
+      return;
+    }
+    setRenameBusy(true);
+    setOrderMsg(null);
+    const failures: string[] = [];
+    // Parent first, then its sub-labels, one at a time so one failure doesn't hide the rest.
+    for (const l of [...affected].sort((a, b) => a.name.length - b.name.length)) {
+      try {
+        await renameLabel(l.id, newFull + l.name.slice(row.fullPath.length));
+      } catch (e) {
+        failures.push(`${l.name}: ${String(e)}`);
+      }
+    }
+    await refreshLabels().catch(() => {});
+    setActiveRowPath(newFull);
+    setOrderMsg(
+      failures.length > 0
+        ? { type: "err", text: `${affected.length - failures.length}/${affected.length}개 변경됨. 실패: ${failures.join(" · ")}` }
+        : { type: "ok", text: `"${row.displayName}" → "${display}" 이름을 바꿨습니다${affected.length > 1 ? ` (하위 라벨 포함 ${affected.length}개)` : ""}.` },
+    );
+    setRenameBusy(false);
   }
 
   function askDelete(label: LabelOut, fullPath: string) {
@@ -420,6 +554,10 @@ export default function Labels({
             <input type="radio" name="lb-sub" checked={sub === "tidy"} onChange={() => setSub("tidy")} />
             라벨 정리
           </label>
+          <label className="seg-opt">
+            <input type="radio" name="lb-sub" checked={sub === "list"} onChange={() => setSub("list")} />
+            규칙 목록
+          </label>
         </div>
       </div>
 
@@ -443,6 +581,16 @@ export default function Labels({
                   받는 사람
                 </label>
               </div>
+              <div className="seg">
+                <label className="seg-opt">
+                  <input type="radio" name="lb-kind" checked={ruleKind === "address"} onChange={() => setRuleKind("address")} />
+                  개별 주소
+                </label>
+                <label className="seg-opt">
+                  <input type="radio" name="lb-kind" checked={ruleKind === "domain"} onChange={() => setRuleKind("domain")} />
+                  도메인 전체
+                </label>
+              </div>
               <div className="lb-address-field">
                 <input
                   className="input"
@@ -450,9 +598,12 @@ export default function Labels({
                   onChange={(e) => setRuleAddr(e.target.value)}
                   onFocus={() => setSuggestOpen(true)}
                   onBlur={() => setTimeout(() => setSuggestOpen(false), 150)}
-                  placeholder="이메일 또는 이름"
+                  placeholder={isDomain ? "예: @mrblue.com" : "이메일 또는 이름"}
                 />
-                {suggestOpen && addressMatches.length > 0 && (
+                {isDomain && ruleAddr.trim() && !ruleKey && (
+                  <div className="lb-hint">도메인 형식이 아닙니다. 예: @mrblue.com</div>
+                )}
+                {!isDomain && suggestOpen && addressMatches.length > 0 && (
                   <div className="lb-suggest">
                     {addressMatches.map((a) => (
                       <button
@@ -472,7 +623,7 @@ export default function Labels({
                   </div>
                 )}
               </div>
-              {ruleWho === "to" && (
+              {ruleWho === "to" && !isDomain && (
                 <label className="checkline">
                   <input
                     type="checkbox"
@@ -546,9 +697,25 @@ export default function Labels({
         </div>
       )}
 
+      {sub === "list" && <RuleList labels={labels} />}
+
       {sub === "tidy" && (
         <>
           <div className="lb-tidy-scroll">
+            <div className="lb-add-row">
+              <input
+                ref={newLabelRef}
+                className="input"
+                value={newLabel}
+                onChange={(e) => setNewLabel(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && void addLabel()}
+                placeholder='새 라벨 이름 (하위 라벨은 "상위/이름")'
+                aria-label="새 라벨 이름"
+              />
+              <button className="btn btn-primary" disabled={!newLabel.trim() || newLabelBusy} onClick={() => void addLabel()}>
+                {newLabelBusy ? "추가 중…" : "라벨 추가"}
+              </button>
+            </div>
             {flatRows.length === 0 && <p className="text-muted" style={{ padding: 14 }}>아직 만든 라벨이 없습니다.</p>}
             {flatRows.map((row) => {
               const pending = pendingByPath.get(row.fullPath);
@@ -587,6 +754,21 @@ export default function Labels({
                 </button>
                 <button
                   className="btn btn-ghost btn-icon"
+                  title="이 라벨 아래에 하위 라벨 추가"
+                  onClick={() => startAddUnder(row)}
+                >
+                  <IconPlus />
+                </button>
+                <button
+                  className="btn btn-ghost btn-icon"
+                  disabled={renameBusy || (!row.label && childCount === 0)}
+                  title={childCount > 0 ? "이름 수정 (하위 라벨 포함)" : "이름 수정"}
+                  onClick={() => startRename(row)}
+                >
+                  <IconEdit />
+                </button>
+                <button
+                  className="btn btn-ghost btn-icon"
                   disabled={!row.label}
                   title="삭제"
                   onClick={() => row.label && askDelete(row.label, row.fullPath)}
@@ -594,12 +776,30 @@ export default function Labels({
                   <IconTrash />
                 </button>
                 </span>
-                <span
-                  className="lb-row-name"
-                  style={{ marginLeft: row.depth * 14, fontWeight: row.depth === 0 ? 600 : 400 }}
-                >
-                  {row.displayName}
-                </span>
+                {editing?.path === row.fullPath ? (
+                  <input
+                    className="input lb-rename-input"
+                    style={{ marginLeft: row.depth * 14 }}
+                    autoFocus
+                    value={editing.value}
+                    onChange={(e) => setEditing({ path: row.fullPath, value: e.target.value })}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") void doRename(row, editing.value);
+                      else if (e.key === "Escape") setEditing(null);
+                    }}
+                    onBlur={() => void doRename(row, editing.value)}
+                    aria-label="라벨 이름"
+                  />
+                ) : (
+                  <span
+                    className="lb-row-name"
+                    style={{ marginLeft: row.depth * 14, fontWeight: row.depth === 0 ? 600 : 400 }}
+                    onDoubleClick={() => !renameBusy && (row.label || childCount > 0) && startRename(row)}
+                    title="더블클릭하면 이름을 수정합니다"
+                  >
+                    {row.displayName}
+                  </span>
+                )}
                 {pendingChanged && (
                   <span className="lb-row-pending">→ {pending!.split("/").pop()}</span>
                 )}

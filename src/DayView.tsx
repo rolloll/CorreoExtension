@@ -9,7 +9,7 @@ import { checkSortaInstalled } from "./sortaBridge";
 import { activeProvider, loadAiConfig, providerLabel } from "./aiProviders";
 import { estimateRun, formatCostUsd, formatTokens, loadKrwRate, newUsageStats, summarizeMessages, type RunEstimate } from "./aiSummary";
 import KeywordChips from "./KeywordChips";
-import { DEFAULT_GROUPS, DEFAULT_OTHER_GROUP, groupOf as groupOfRaw, isGroupsConfigured, loadGroups, loadOtherGroup, saveGroups, saveOtherGroup, type MailGroup } from "./groups";
+import { DEFAULT_GROUPS, DEFAULT_OTHER_GROUP, groupOf as groupOfRaw, GROUP_SEP, groupPath, inGroup, isGroupsConfigured, loadGroups, loadOtherGroup, loadThreadGroups, saveGroups, saveOtherGroup, saveThreadGroups, type MailGroup } from "./groups";
 import "./DayView.css";
 
 type DirFilter = "all" | "received" | "sent";
@@ -75,7 +75,16 @@ export default function DayView() {
   const cancelRef = useRef(false);
   const [groups, setGroups] = useState<MailGroup[]>(DEFAULT_GROUPS);
   const [otherName, setOtherName] = useState(DEFAULT_OTHER_GROUP);
-  const groupOf = (m: DayMessage, g: MailGroup[]) => groupOfRaw(m, g, otherName);
+  // threadId -> group picked by hand; applies to every mail of that conversation.
+  const [manualGroups, setManualGroups] = useState<Record<string, string>>({});
+  const groupOf = (m: DayMessage, g: MailGroup[]) => groupOfRaw(m, g, otherName, manualGroups);
+  function setThreadGroup(threadId: string, name: string) {
+    const next = { ...manualGroups };
+    if (name) next[threadId] = name;
+    else delete next[threadId];
+    setManualGroups(next);
+    void saveThreadGroups(next);
+  }
   const [groupFilter, setGroupFilter] = useState("all");
   const [editingGroups, setEditingGroups] = useState(false);
   // false until the user has chosen categories (or chosen to have none): then the view offers to set them up.
@@ -92,6 +101,7 @@ export default function DayView() {
     isGroupsConfigured().then(setGroupsConfigured).catch(() => {});
     void loadKrwRate();
     loadOtherGroup().then(setOtherName).catch(() => {});
+    loadThreadGroups().then(setManualGroups).catch(() => {});
     // The connected Gmail account plus its send-as aliases and the extras added in 설정.
     Promise.all([loadAddressInfo(), loadAliasConfig()])
       .then(([info, cfg]) => {
@@ -176,10 +186,27 @@ export default function DayView() {
   const byDir = messages?.filter((m) => filter === "all" || m.direction === filter) ?? [];
   // With no categories there is nothing to group by: no chips, no tags, no fallback group.
   const groupNames = groups.length > 0 ? [...groups.map((g) => g.name), otherName] : [];
-  const groupCount = (name: string) => byDir.filter((m) => groupOf(m, groups) === name).length;
+  const groupCount = (name: string) => byDir.filter((m) => inGroup(groupOf(m, groups), name)).length;
   // A removed group can leave a stale selection behind; fall back to showing all.
-  const activeGroup = groupNames.includes(groupFilter) ? groupFilter : "all";
-  const shown = activeGroup === "all" ? byDir : byDir.filter((m) => groupOf(m, groups) === activeGroup);
+  const activeGroup = groupNames.some((n) => inGroup(n, groupFilter)) ? groupFilter : "all";
+  const shown = activeGroup === "all" ? byDir : byDir.filter((m) => inGroup(groupOf(m, groups), activeGroup));
+  // Chip rows: 대분류 first, then one more row per level of the selected path
+  // (only where that selection has sub-groups).
+  const chipRows: string[][] = [];
+  if (groupNames.length > 0) {
+    const sel = activeGroup === "all" ? [] : groupPath(activeGroup);
+    for (let depth = 0; depth <= sel.length; depth++) {
+      const prefix = sel.slice(0, depth);
+      const kids: string[] = [];
+      for (const n of groupNames) {
+        const p = groupPath(n);
+        if (p.length <= depth || prefix.some((s, i) => p[i] !== s)) continue;
+        const path = p.slice(0, depth + 1).join(GROUP_SEP);
+        if (!kids.includes(path)) kids.push(path);
+      }
+      if (kids.length > 0) chipRows.push(kids);
+    }
+  }
   const isRange = from !== to;
 
   async function runEstimate() {
@@ -285,6 +312,31 @@ export default function DayView() {
     } finally {
       setSortaBusy(false);
     }
+  }
+
+  // Move group `i` (together with its sub-groups) above/below its neighbour at the same level.
+  function moveGroup(i: number, dir: -1 | 1) {
+    const parentOf = (name: string) => groupPath(name).slice(0, -1).join(GROUP_SEP);
+    const depthOf = (name: string) => groupPath(name).length;
+    const endOf = (start: number) => {
+      let e = start + 1;
+      while (e < groups.length && groups[e].name.startsWith(groups[start].name + GROUP_SEP)) e++;
+      return e;
+    };
+    const me = groups[i];
+    const sameLevel = (j: number) => depthOf(groups[j].name) === depthOf(me.name) && parentOf(groups[j].name) === parentOf(me.name);
+    const end = endOf(i);
+    if (dir < 0) {
+      // Nearest earlier group at the same level (skipping sub-groups of other groups).
+      let j = i - 1;
+      while (j >= 0 && depthOf(groups[j].name) > depthOf(me.name)) j--;
+      if (j < 0 || !sameLevel(j)) return;
+      updateGroups([...groups.slice(0, j), ...groups.slice(i, end), ...groups.slice(j, i), ...groups.slice(end)]);
+      return;
+    }
+    if (end >= groups.length || !sameLevel(end)) return;
+    const end2 = endOf(end);
+    updateGroups([...groups.slice(0, i), ...groups.slice(end, end2), ...groups.slice(i, end), ...groups.slice(end2)]);
   }
 
   function updateGroups(next: MailGroup[]) {
@@ -393,29 +445,76 @@ export default function DayView() {
         </div>
       )}
       <div className="dv-groups">
-        {["all", ...groupNames].filter((name) => groups.length > 0 || name !== "all").map((name) => (
+        {groups.length > 0 && (
           <button
-            key={name}
             type="button"
-            className={`dv-group ${activeGroup === name ? "active" : ""}`}
-            onClick={() => setGroupFilter(name)}
+            className={`dv-group ${activeGroup === "all" ? "active" : ""}`}
+            onClick={() => setGroupFilter("all")}
           >
-            {name === "all" ? "모두" : name}
-            {messages && <span className="dv-tab-n">{name === "all" ? byDir.length : groupCount(name)}</span>}
+            모두
+            {messages && <span className="dv-tab-n">{byDir.length}</span>}
+          </button>
+        )}
+        {(chipRows[0] ?? []).map((path) => (
+          <button
+            key={path}
+            type="button"
+            className={`dv-group ${activeGroup !== "all" && inGroup(activeGroup, path) ? "active" : ""}`}
+            onClick={() => setGroupFilter(path)}
+          >
+            {path}
+            {messages && <span className="dv-tab-n">{groupCount(path)}</span>}
           </button>
         ))}
         <button type="button" className="dv-preset dv-group-edit" onClick={() => setEditingGroups((v) => !v)}>
           {editingGroups ? "닫기" : groups.length > 0 ? "그룹 설정" : "카테고리 설정"}
         </button>
       </div>
+      {chipRows.slice(1).map((row, i) => (
+        <div key={i} className="dv-groups dv-groups-sub">
+          {row.map((path) => (
+            <button
+              key={path}
+              type="button"
+              className={`dv-group ${activeGroup !== "all" && inGroup(activeGroup, path) ? "active" : ""}`}
+              onClick={() => setGroupFilter(path)}
+            >
+              {groupPath(path)[i + 1]}
+              {messages && <span className="dv-tab-n">{groupCount(path)}</span>}
+            </button>
+          ))}
+        </div>
+      ))}
       {editingGroups && (
         <div className="dv-group-editor">
           <div className="text-muted dv-group-help">
-            제목 또는 보낸/받는 사람의 이름·주소에 키워드가 들어 있으면 해당 그룹으로 분류합니다 (위에서부터 먼저 맞는 그룹).
-            Gmail 라벨은 바뀌지 않습니다.
+            제목 또는 보낸/받는 사람의 이름·주소에 키워드가 들어 있으면 해당 그룹으로 분류합니다 (위에서부터 먼저 맞는 그룹, 단 하위 그룹은 위치와 상관없이 부모보다 우선).
+            Gmail 라벨은 바뀌지 않습니다. 이름에 "/"를 쓰면 대분류/중분류/소분류로 나뉩니다 (예: 웹툰/태국/레진TH).
+          </div>
+          <div className="dv-group-row">
+            <button
+              type="button"
+              className="dv-preset"
+              onClick={() => updateGroups([...groups, { name: `그룹 ${groups.length + 1}`, keywords: [] }])}
+            >
+              + 그룹 추가
+            </button>
+            {groups.length > 0 && (
+              <button
+                type="button"
+                className="dv-preset"
+                onClick={() => window.confirm("카테고리를 모두 지울까요?") && updateGroups([])}
+              >
+                모두 지우기
+              </button>
+            )}
           </div>
           {groups.map((g, i) => (
-            <div key={`${i}-${g.name}`} className="dv-group-card">
+            <div
+              key={`${i}-${g.name}`}
+              className="dv-group-card"
+              style={{ marginLeft: Math.max(0, groupPath(g.name).length - 1) * 16 }}
+            >
               <div className="dv-group-row">
                 <input
                   className="dv-date dv-group-name"
@@ -423,9 +522,40 @@ export default function DayView() {
                   aria-label="그룹 이름"
                   onBlur={(e) => {
                     const name = e.target.value.trim();
-                    if (name && name !== g.name) updateGroups(groups.map((x, j) => (j === i ? { ...x, name } : x)));
+                    if (!name || name === g.name) return;
+                    // Renaming a parent carries its sub-groups along.
+                    updateGroups(
+                      groups.map((x, j) =>
+                        j === i
+                          ? { ...x, name }
+                          : x.name.startsWith(g.name + GROUP_SEP)
+                            ? { ...x, name: name + x.name.slice(g.name.length) }
+                            : x,
+                      ),
+                    );
                   }}
                 />
+                <button type="button" className="dv-preset" title="위로 (하위 그룹 포함)" aria-label="위로 이동" onClick={() => moveGroup(i, -1)}>
+                  ▲
+                </button>
+                <button type="button" className="dv-preset" title="아래로 (하위 그룹 포함)" aria-label="아래로 이동" onClick={() => moveGroup(i, 1)}>
+                  ▼
+                </button>
+                <button
+                  type="button"
+                  className="dv-preset"
+                  title="이 그룹 아래에 중·소분류를 추가합니다"
+                  onClick={() => {
+                    // Below the parent and its existing sub-groups.
+                    let at = i + 1;
+                    while (at < groups.length && groups[at].name.startsWith(g.name + GROUP_SEP)) at++;
+                    const next = [...groups];
+                    next.splice(at, 0, { name: `${g.name}${GROUP_SEP}하위 그룹`, keywords: [] });
+                    updateGroups(next);
+                  }}
+                >
+                  + 하위 그룹
+                </button>
                 <button type="button" className="dv-preset" onClick={() => updateGroups(groups.filter((_, j) => j !== i))}>
                   그룹 삭제
                 </button>
@@ -453,24 +583,6 @@ export default function DayView() {
               <span className="text-muted">키워드가 맞지 않는 메일이 들어가는 그룹 (이름만 변경 가능)</span>
             </div>
           </div>
-          <div className="dv-group-row">
-            <button
-              type="button"
-              className="dv-preset"
-              onClick={() => updateGroups([...groups, { name: `그룹 ${groups.length + 1}`, keywords: [] }])}
-            >
-              + 그룹 추가
-            </button>
-            {groups.length > 0 && (
-              <button
-                type="button"
-                className="dv-preset"
-                onClick={() => window.confirm("카테고리를 모두 지울까요?") && updateGroups([])}
-              >
-                모두 지우기
-              </button>
-            )}
-          </div>
         </div>
       )}
       <div className="dv-export">
@@ -489,7 +601,7 @@ export default function DayView() {
           disabled={!messages || shown.length === 0 || !!summarizing}
           onClick={runExport}
         >
-          추출 ({shown.length}건)
+          추출 (대화 {new Set(shown.map((m) => m.threadId)).size}건)
         </button>
         <button
           type="button"
@@ -618,7 +730,38 @@ export default function DayView() {
                     )}
                   </div>
                   <div className="dv-item-subject">
-                    {groups.length > 0 && <span className="dv-group-tag">{groupOf(m, groups)}</span>}
+                    {groups.length > 0 && (
+                      <select
+                        className={`dv-group-tag dv-group-pick ${m.threadId in manualGroups ? "manual" : ""}`}
+                        value={groupOf(m, groups)}
+                        title={
+                          m.threadId in manualGroups
+                            ? "직접 지정한 그룹 (이 대화 전체에 적용)"
+                            : "그룹 변경 (이 대화 전체에 적용)"
+                        }
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => setThreadGroup(m.threadId, e.target.value)}
+                      >
+                        {groupNames.map((n) => (
+                          <option key={n} value={n}>
+                            {n}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    {groups.length > 0 && m.threadId in manualGroups && (
+                      <button
+                        type="button"
+                        className="dv-group-reset"
+                        title="자동 분류로 되돌리기"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setThreadGroup(m.threadId, "");
+                        }}
+                      >
+                        ×
+                      </button>
+                    )}
                     {m.subject}
                     {m.messageId in reads && (
                       <span className={`dv-read ${reads[m.messageId] ? "on" : ""}`}>

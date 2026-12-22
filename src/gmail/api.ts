@@ -236,6 +236,93 @@ interface GmailFilter {
   action?: { addLabelIds?: string[]; removeLabelIds?: string[] };
 }
 
+export interface AddressFilter {
+  id: string;
+  // where the address sits in the filter's criteria
+  field: "query" | "from" | "to";
+  who: "from" | "to";
+  address: string;
+  labelIds: string[];
+  archive: boolean;
+  // the filter also tests something else (subject, attachment, ...)
+  extra: boolean;
+}
+
+// "from:x", "from:(x)" or "{from:(x) to:(y)}"; nothing for any other query.
+function addressTerms(query: string): { who: "from" | "to"; address: string }[] {
+  const body = query.trim().replace(/^\{(.*)\}$/, "$1");
+  const term = /(?<![-\w])(from|to):(\([^)]*\)|[^\s{}()]+)/gi;
+  if (body.replace(term, "").replace(/\bOR\b/g, "").trim()) return [];
+  return [...body.matchAll(term)].map((m) => ({
+    who: m[1].toLowerCase() as "from" | "to",
+    address: m[2].replace(/^\(|\)$/g, "").trim(),
+  }));
+}
+
+// The account's filters that label mail by sender or recipient, however they
+// were stored (criteria.query "from:x", or criteria.from / criteria.to).
+export async function listAddressFilters(): Promise<AddressFilter[]> {
+  const data = await gmailJson<{ filter?: GmailFilter[] }>("/settings/filters", "필터 목록 조회");
+  const out: AddressFilter[] = [];
+  for (const f of data.filter || []) {
+    const c: Record<string, unknown> = f.criteria ?? {};
+    const labelIds = f.action?.addLabelIds ?? [];
+    const archive = !!f.action?.removeLabelIds?.includes("INBOX");
+    // Without a label it still matters if it skips the inbox (e.g. its label
+    // was deleted or merged: Gmail keeps the filter).
+    if (labelIds.length === 0 && !archive) continue;
+    const found: { field: "query" | "from" | "to"; who: "from" | "to"; address: string }[] = [];
+    for (const t of addressTerms(String(c.query ?? ""))) found.push({ field: "query", ...t });
+    for (const who of ["from", "to"] as const) {
+      if (c[who]) found.push({ field: who, who, address: String(c[who]).trim() });
+    }
+    const extra = Object.values(c).filter(Boolean).length > found.length;
+    for (const x of found) out.push({ ...x, id: f.id, labelIds, archive, extra: extra || found.length > 1 });
+  }
+  return out;
+}
+
+export async function deleteFilter(id: string): Promise<void> {
+  const resp = await gmailFetch(`/settings/filters/${encodeURIComponent(id)}`, { method: "DELETE" });
+  // 404: already gone (deleted in Gmail meanwhile)
+  if (!resp.ok && resp.status !== 404) {
+    const text = await resp.text();
+    throw new Error(`필터 삭제 실패 (${resp.status}): ${text}`);
+  }
+}
+
+// Gmail filters can't be edited: make one with the new address and the same
+// everything else, and only then delete the old one.
+export async function replaceFilterAddress(
+  id: string,
+  field: "query" | "from" | "to",
+  who: "from" | "to",
+  oldAddress: string,
+  address: string,
+): Promise<void> {
+  const old = await gmailJson<GmailFilter>(`/settings/filters/${encodeURIComponent(id)}`, "필터 조회");
+  // In a query, swap only this term's address and keep the rest as it was.
+  const escaped = oldAddress.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const value =
+    field === "query"
+      ? (old.criteria?.query ?? "").replace(new RegExp(`(\\b${who}:\\(?)${escaped}`, "i"), (_, head) => head + address)
+      : address;
+  const criteria = { ...old.criteria, [field]: value };
+  const resp = await gmailFetch("/settings/filters", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ criteria, action: old.action }),
+  });
+  if (!resp.ok) {
+    const text = await resp.text();
+    if (resp.status === 400 && /already exists/i.test(text)) {
+      throw new Error(`"${address}" 조건의 필터가 이미 있습니다. 기존 규칙은 그대로 두었습니다.`);
+    }
+    throw new Error(`필터 수정 실패 (${resp.status}): ${text}`);
+  }
+  await deleteFilter(id);
+}
+
 // Filters already on the account whose condition is the same as `query`.
 // Gmail may have stored it as criteria.query ("from:x") or, if made in
 // Gmail's own UI, as criteria.from / criteria.to.

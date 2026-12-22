@@ -11,6 +11,16 @@ export interface AliasConfig {
   // Addresses whose direct mail gets highlighted in Gmail. Undefined = just
   // the account's primary address.
   highlight?: string[];
+  // Colours of that highlight (#rrggbb). Undefined = the built-in look.
+  highlightBg?: string;
+  highlightFg?: string;
+}
+
+export const DEFAULT_HIGHLIGHT_BG = "#e3ebf3";
+export const DEFAULT_HIGHLIGHT_FG = "#202124";
+
+export function isHexColor(s: unknown): s is string {
+  return typeof s === "string" && /^#[0-9a-fA-F]{6}$/.test(s);
 }
 
 export function normalizeAddress(s: string): string {
@@ -24,7 +34,7 @@ export function isValidAddress(s: string): boolean {
 export async function loadAliasConfig(): Promise<AliasConfig> {
   const s = await chrome.storage.local.get(ALIASES_KEY);
   const c = s[ALIASES_KEY] as Partial<AliasConfig> | undefined;
-  return { extra: c?.extra ?? [], excluded: c?.excluded ?? [], highlight: c?.highlight };
+  return { extra: c?.extra ?? [], excluded: c?.excluded ?? [], highlight: c?.highlight, highlightBg: c?.highlightBg, highlightFg: c?.highlightFg };
 }
 
 export function saveAliasConfig(c: AliasConfig): Promise<void> {

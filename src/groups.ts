@@ -45,12 +45,57 @@ export async function saveOtherGroup(name: string): Promise<void> {
   await chrome.storage.local.set({ [OTHER_KEY]: name });
 }
 
-export function groupOf(m: DayMessage, groups: MailGroup[], otherName: string = DEFAULT_OTHER_GROUP): string {
+// Hierarchy: a group name may be a path like "웹툰/태국/레진TH" (대분류/중분류/
+// 소분류, like nested Gmail labels). Parents need no group of their own — they
+// exist wherever a child path does — and selecting a parent includes all of
+// its descendants.
+export const GROUP_SEP = "/";
+
+export function groupPath(name: string): string[] {
+  return name.split(GROUP_SEP).map((s) => s.trim()).filter(Boolean);
+}
+
+// Is `path` the group `filter` itself or somewhere below it?
+export function inGroup(path: string, filter: string): boolean {
+  return path === filter || path.startsWith(filter + GROUP_SEP);
+}
+
+// Groups the user assigned by hand to a whole conversation (threadId -> group
+// name). They win over the keyword rules.
+const THREAD_GROUPS_KEY = "correo_thread_groups";
+
+export async function loadThreadGroups(): Promise<Record<string, string>> {
+  const s = await chrome.storage.local.get(THREAD_GROUPS_KEY);
+  return (s[THREAD_GROUPS_KEY] as Record<string, string> | undefined) ?? {};
+}
+
+export async function saveThreadGroups(map: Record<string, string>): Promise<void> {
+  await chrome.storage.local.set({ [THREAD_GROUPS_KEY]: map });
+}
+
+export function groupOf(
+  m: DayMessage,
+  groups: MailGroup[],
+  otherName: string = DEFAULT_OTHER_GROUP,
+  manual: Record<string, string> = {},
+): string {
+  // A manual choice only counts while that group still exists.
+  const picked = manual[m.threadId];
+  if (picked && (picked === otherName || groups.some((g) => g.name === picked))) return picked;
   const haystack = [m.subject, ...[...m.fromAddrs, ...m.toAddrs, ...m.ccAddrs].flatMap((a) => [a.addr, a.name ?? ""])]
     .join("\n")
     .toLowerCase();
+  // The first matching group wins, except that a deeper (sub-)group beats its
+  // parent wherever it sits in the list.
+  let best: MailGroup | null = null;
+  let bestDepth = 0;
   for (const g of groups) {
-    if (g.keywords.some((k) => k && haystack.includes(k.toLowerCase()))) return g.name;
+    if (!g.keywords.some((k) => k && haystack.includes(k.toLowerCase()))) continue;
+    const depth = groupPath(g.name).length;
+    if (depth > bestDepth) {
+      best = g;
+      bestDepth = depth;
+    }
   }
-  return otherName;
+  return best ? best.name : otherName;
 }
